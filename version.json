@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.4",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/8422fe9fcde3b4d2bed7b39a4183b215a31073ba/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.4.zip",
-  "notes": "Écran de chargement redessiné en clair et en sombre. Le fondu attend le rendu de la fenêtre principale, respecte les animations réduites et le lanceur surveille les erreurs jusqu’à l’ouverture.",
-  "sha256": "1d40028f8c4736ae677bed72b9e90704ed4e4dcbe5d9bbfb1cc683d01c1f83b2"
+  "build": "6.5",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/7b634fcb9b62c3910793262e3e74111a6283b9de/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.5.zip",
+  "notes": "Composants graphiques précompilés, écran de démarrage repensé dans les deux thèmes, navigation plus légère et mesures du tableau de bord en veille hors de la page.",
+  "sha256": "5cc12d397ef450e10f7b05cabb270dbdee001adcba7f77695c2bf464488f16b9"
 }

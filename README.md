@@ -16,14 +16,17 @@ annulable en un clic avec **« Tout annuler »**.
 
 ## Notes de version
 
-### v0.2 bêta · build 6.4
+### v0.2 bêta · build 6.5
 
-- Écran de chargement redessiné en clair et en sombre, avec une étape, un
-  pourcentage et un temps écoulé plus lisibles.
-- Le chargement s’efface après le rendu de la fenêtre principale, avec un
-  fondu court ou directement si les animations sont réduites.
-- Le lanceur continue de surveiller PowerShell pendant le chargement, pour
-  signaler les erreurs qui empêchent l’ouverture.
+- Les composants graphiques sont inclus précompilés dans le ZIP. L’écran
+  de chargement se prépare en parallèle des autres tâches du démarrage.
+- Le contenu des pages apparaît directement, avec un fondu bref sur le titre.
+  Les effets remplacés s’arrêtent à l’image suivante et le mode réduit
+  raccourcit ou supprime les mouvements.
+- Les mesures du tableau de bord se mettent en veille sur les autres pages
+  ou quand la fenêtre est réduite.
+- Nouvel écran de démarrage dans les deux thèmes, avec le logo à gauche,
+  l’étape courante, le pourcentage et le temps écoulé.
 
 ## Aperçu
 
@@ -104,7 +107,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.4](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.4.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.5](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.5.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.
@@ -128,16 +131,17 @@ dépôt) et ne se met jamais à jour sans ton accord.
 
 Les sources du build publié sont incluses dans le ZIP de la section Installation.
 
-Les sources ne contiennent aucun exe ni DLL compilé. Pour les recréer avec le compilateur C# fourni
-avec Windows (.NET Framework 4, rien à installer) :
+Recompile le lanceur et la DLL de chargement avec le compilateur C# fourni
+avec Windows (.NET Framework 4) en exécutant cette commande.
 
 ```bat
 assets\source-lanceur\Compiler-Lanceur.bat
 ```
 
 Il produit l'exe du lanceur à la racine et `scripts\LkChargement.dll` (écran de
-chargement). Sans eux, le fichier .bat « LANCER » lance directement le script principal
-de `scripts\` en administrateur (écran de chargement de secours).
+chargement). Le fichier .bat « LANCER » sait aussi lancer le script en
+administrateur avec l’écran de chargement PowerShell. Si tu modifies le
+code C# de l’interface, l’application le compile au prochain démarrage.
 
 ## Structure
 
