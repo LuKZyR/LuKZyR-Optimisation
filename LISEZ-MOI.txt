@@ -1,9 +1,9 @@
-=====================================================
-           LUKZYR OPTIMISATION  v0.1 bêta
+﻿=====================================================
+           LUKZYR OPTIMISATION  v0.2 bêta
 =====================================================
 
 VERSION BÊTA
-  C'est la première version publique : v0.1 bêta (version interne 5.17). Elle a été
+  LuKZyR Optimisation v0.2 bêta (build 6.4). Cette bêta a été
   testée, mais sur peu de PC différents. Si quelque chose cloche : Journal >
   « Exporter le journal », puis envoie le fichier avec une description du problème.
   Les numéros de version publics repartent de 0.1 (les anciennes « v5.x » étaient des
@@ -58,14 +58,10 @@ L'INTERFACE (barre latérale à gauche)
     LibreHardwareMonitor est ouvert (sinon, rarement, par Windows).
     Accès rapide : Session de jeu, Espace disque, Démarrage, Nettoyage.
 
-  PERFORMANCE   Réglages : jeu (Mode Jeu, priorité aux jeux, planification GPU, souris sans
-                accélération, optimisations des jeux en fenêtre, optimisations VRR,
-                carte graphique puissante pour les jeux si le PC a 2 cartes),
-                processeur et alimentation (plan Utilisation normale OU Performances
-                élevées, mode « Meilleures performances » de Windows 11, hibernation
-                (jamais sur un PC avec batterie)), mémoire et sécurité (VBS), affichage
-                (transparence), démarrage et arrière-plan (applis de démarrage sans
-                délai, Edge sans préchargement, applis du Store en arrière-plan).
+  PERFORMANCE   Réglages : jeu (Mode Jeu, priorité aux jeux, souris sans accélération),
+                graphiques et affichage (GPU par jeu, planification GPU, jeux en
+                fenêtre, VRR, transparence), alimentation et veille (plans, mode
+                « Meilleures performances », hibernation), démarrage et arrière-plan.
                 En bas : VÉRIFICATIONS (rien n'est modifié) : fréquence de l'écran,
                 Resizable BAR / Smart Access Memory, Radeon Anti-Lag, Ne pas déranger
                 en jeu, indexation de la recherche, effets d'animation de Windows,
@@ -77,10 +73,10 @@ L'INTERFACE (barre latérale à gauche)
                 et leurs options d'origine) et remet ton plan d'alimentation. Rien n'est désinstallé. Si le PC
                 redémarre en pleine session, l'appli propose de la terminer au
                 prochain lancement.
-  NETTOYAGE     Windows plus léger (débloat, Copilot, OneDrive, Edge), confidentialité
-                (télémétrie, Optimisation de la distribution), fichiers (temporaires,
-                caches shaders et miniatures, assistant de stockage, nettoyage des
-                composants Windows (WinSxS), outil Nettoyage de disque).
+  NETTOYAGE     Fichiers et caches (temporaires, assistant de stockage, caches shaders
+                et miniatures), entretien Windows (WinSxS et Nettoyage de disque),
+                applications préinstallées, antivirus et VPN tiers, confidentialité
+                (télémétrie).
   APPLICATIONS  Jeux : Steam, Epic Games, Ubisoft Connect, Rockstar Games, EA app,
                 Battle.net, GOG Galaxy. Communication et musique : Discord, Spotify.
                 Navigateurs : Brave. Création et utilitaires : OBS Studio, 7-Zip, VLC.
@@ -91,12 +87,12 @@ L'INTERFACE (barre latérale à gauche)
                 activables / désactivables comme dans le Gestionnaire des tâches ;
                 les logiciels de sécurité ne sont jamais modifiables.
                 Réseau : DNS actuel ; Automatique (FAI), Cloudflare, Google ou Quad9
-                (IPv4 + IPv6) ; « Vider le cache DNS ».
+                (IPv4 + IPv6), « Vider le cache DNS », Optimisation de la distribution.
                 Espace disque (nouveau, lecture seule) : taille des dossiers perso,
                 temporaires, corbeille, jeux Steam, hiberfil/pagefile, AppData.
                 Un clic ouvre le dossier ; rien n'est jamais supprimé.
                 Réparation et sécurité : TRIM des SSD, Optimiser les lecteurs,
-                réparation DISM + SFC, « Tout annuler », Restaurer le système,
+                réparation DISM + SFC, VBS / intégrité de la mémoire, « Tout annuler », Restaurer le système,
                 Gestionnaire de périphériques, Redémarrer le PC.
                 Réparer (nouveau) : réglages nuisibles laissés par d'autres
                 « optimiseurs » (démarrage forcé, fichier d'échange, services utiles
@@ -152,10 +148,12 @@ TOUT ANNULER (bouton en bas de chaque section, Système > Réparation et sécuri
               ou lien sur le Tableau de bord)
   Avant chaque application, la valeur D'ORIGINE de chaque réglage modifié est
   enregistrée dans C:\ProgramData\Lukzyr\sauvegarde-reglages.json (registre,
-  démarrage des services, plan d'alimentation, mode d'alimentation, hibernation, TRIM,
+  type de démarrage et état des services, plan d'alimentation, mode d'alimentation, hibernation, TRIM,
   DNS, applis au démarrage, tâches planifiées, réglages de démarrage réparés). Si tu appliques plusieurs fois, la toute première valeur est gardée.
   « Tout annuler » affiche la liste de ce qui va être remis, puis restaure tout
-  à l'identique (une valeur qui n'existait pas est supprimée).
+  à l'identique (une valeur qui n'existait pas est supprimée). En cas d'échec, la
+  sauvegarde est conservée et le journal indique l'erreur. Les anciennes sauvegardes
+  de services contiennent seulement le type de démarrage.
   NE PEUVENT PAS être annulés : applis supprimées (débloat, Copilot, OneDrive) ou
   installées, Edge désinstallé, fichiers temporaires effacés, réparation DISM/SFC.
   Pour ça : Système > Restaurer le système (point de restauration).
@@ -174,14 +172,14 @@ MISE À JOUR DE L'APPLI
 
   Fichier version.json (à la racine du dépôt, branche main) :
          {
-           "version": "0.1 bêta",
-           "build": "5.17",
-           "url": "https://github.com/LuKZyR/LuKZyR-Optimisation/releases/download/opti/LuKZyR-Optimisation-v0.1-beta.zip",
+           "version": "0.2 bêta",
+           "build": "6.4",
+           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.4.zip",
            "notes": "Corrections et nouveautés",
            "sha256": ""
          }
   "version" est le numéro public, "build" le numéro interne : tant que la version
-  publique reste « 0.1 bêta », c'est "build" qui dit s'il y a du nouveau (comparé nombre par nombre : 5.17 > 5.16 > 5.15 > 5.14 > 5.13 > 5.12 > 5.11 > 5.10 > 5.9).
+  publique reste « 0.2 bêta », c'est "build" qui indique s'il y a du nouveau.
   Les adresses doivent être en https et finir par .zip. Si "sha256" est donné, le zip
   téléchargé est vérifié et supprimé s'il ne correspond pas.
   Numéros acceptés : "0.1 bêta", "0.1-beta", "0.1.1", "0.2"... Une version finale
@@ -244,353 +242,10 @@ CHANGER LE LOGO
        (.NET Framework 4, rien à installer). L'explorateur peut garder l'ancienne
        icône en cache quelques minutes.
 
-NOUVEAUTÉ v0.1 bêta (version interne 5.17)
-  - Détection matériel élargie (sans rien casser si un composant est inconnu) :
-    processeurs Intel (hybrides 12e gén. et Core Ultra) et AMD (Ryzen, X3D,
-    Threadripper, APU) ; cartes NVIDIA, AMD et Intel Arc / iGPU, plusieurs GPU,
-    pilote manquant, VRAM au-delà de 4 Go ; mémoire DDR3/4/5 et LPDDR soudée,
-    1 à plusieurs modules ; disques NVMe, SSD SATA, HDD et USB (plus de marques) ;
-    cartes mères MSI, ASUS, Gigabyte, ASRock, Biostar, NZXT et PC de marque
-    (Dell, HP, Lenovo, Acer…) avec page support, ou un lien générique.
-  - Machine virtuelle (QEMU, VMware, Hyper-V, VirtualBox…) : plus de faux
-    « pilote chipset AMD » ni « Windows et Ryzen » ; GPU de base affiché au
-    lieu de « GPU non détecté ». ARM64 : mode compatible, sans plantage.
-  - Correctifs du test 5.16 : bouton « Nettoyer » visible sur la carte (petit
-    écran 1024×768), résumé « élément(s) traité(s) » au lieu de « installé(s) ».
-
-NOUVEAUTÉ v0.1 bêta (version interne 5.16)
-  - Nettoyage > Fichiers : « Nettoyage des caches shaders et miniatures »
-    (décoché par défaut, badge NON RÉVERSIBLE). Vide le contenu des caches
-    DirectX (D3DSCache), NVIDIA, AMD et Intel, et les fichiers thumbcache_*.db /
-    iconcache_*.db de l'Explorateur. Les dossiers eux-mêmes restent en place ;
-    les fichiers utilisés (souvent par l'Explorateur) sont ignorés, l'Explorateur
-    n'est pas redémarré. Les premiers lancements de jeu peuvent recompiler les
-    shaders (un court gel). Cache uniquement : « Tout annuler » ne le remet pas.
-    Même action disponible tout de suite avec le bouton « Nettoyer » de la page
-    Nettoyage, ou via APPLIQUER si la case est cochée.
-
-NOUVEAUTÉ v0.1 bêta (version interne 5.15)
-  - Animations plus fluides : le minuteur des animations est maintenant précis
-    pendant qu'elles jouent (avant : environ 32 images/s à cause du pas de 15,6 ms
-    du minuteur de Windows ; maintenant calé sur la fréquence de l'écran, environ
-    60 images/s sur un écran 60 Hz). Rien ne tourne au repos.
-  - Changement de page : moins de dessin par image (les éléments pas encore
-    partis ne sont plus dessinés), titres et compteurs repeints seulement quand
-    ils changent, cartes qui ne repeignent leurs textes que si la couleur change.
-  - Démarrage plus rapide : les composants de l'interface sont compilés une seule
-    fois (dossier scripts\cache), puis rechargés tels quels aux lancements
-    suivants. La détection du matériel commence pendant ce temps.
-  - Moins de charge juste après l'ouverture : les lectures de Système > Réparer
-    et Matériel > Diagnostic démarrent quelques secondes plus tard au lieu de
-    tout lancer en même temps ; les statistiques ne se mettent pas à jour pendant
-    une animation.
-  - Journal : durée d'ouverture de la fenêtre notée au démarrage.
-
-CORRECTIFS v0.1 bêta (version interne 5.15)
-  - Système > Réseau : « Appliquer ce DNS » répondait « Aucune carte réseau
-    physique connectée » sur un PC qui n'a qu'une carte réseau (le cas le plus
-    courant) : le DNS n'était pas changé. Corrigé.
-  - Écran de 1024 pixels de large : la fenêtre dépassait de l'écran ; elle est
-    maintenant réduite pour tenir.
-  - Disque de plus de 2 Go : le calcul de l'espace libre échouait (dépassement
-    de nombre). Le critère « Espace libre » du score était ignoré et la page
-    Système > Espace disque restait incomplète.
-  - Système > Espace disque : les barres de taille des dossiers étaient toutes
-    pleines, et la liste s'arrêtait au premier gros dossier. Corrigé.
-  - Lecture des réglages pour le score : plus rapide et sans erreur cachée quand
-    une valeur n'existe pas encore.
-  - Deux fondus de texte pouvaient se battre sur le même titre en changeant vite
-    de page (scintillement).
-
-NOUVEAUTÉ v0.1 bêta (version interne 5.14)
-  - Système > Réparer : retrouve les réglages nuisibles laissés par d'autres
-    « optimiseurs » et les remet à la valeur de Windows (si tu les coches) :
-    réglages de démarrage forcés (useplatformclock, useplatformtick,
-    disabledynamictick, tscsyncpolicy), fichier d'échange absent ou minuscule,
-    services utiles désactivés (SysMain, Windows Search, impression, Bluetooth,
-    audio, thèmes), compression de la mémoire coupée, « Optimiser les lecteurs »
-    coupé, NetworkThrottlingIndex et Win32PrioritySeparation modifiés, protections
-    Spectre / Meltdown coupées. Chaque valeur d'origine est gardée (« Tout
-    annuler » ; copie de la configuration de démarrage avant tout changement).
-    Windows Update, Defender et l'Optimisation de la distribution sont seulement
-    affichés : l'appli ne les modifie jamais.
-  - Système > Réparer : tâches planifiées d'autres éditeurs, décochées par défaut.
-    Cochées = désactivées (annulable). Jamais celles de Microsoft, des
-    navigateurs ni des antivirus.
-  - Matériel > Diagnostic (lecture seule) : dual channel, lien PCIe de la carte
-    graphique, pilote chipset AMD, Ryzen X3D à 2 groupes de cœurs, version de
-    Windows pour les Ryzen, jeux sur disque dur, limite d'images/s conseillée pour
-    un écran FreeSync / G-Sync. Ajouté au Rapport système.
-  - Performance : mode d'alimentation « Meilleures performances » (Windows 11,
-    sur secteur, avec le plan Utilisation normale ; utilisé par Gaming max à la
-    place du plan Performances élevées), « Carte graphique puissante pour les
-    jeux » (seulement si le PC a 2 cartes graphiques ; tes choix existants sont
-    gardés).
-  - Système > Réparation et sécurité : « Optimiser les lecteurs » (réactive la
-    tâche hebdomadaire de Windows si elle a été coupée + retrim des SSD).
-  - Priorité aux jeux : n'écrit plus « GPU Priority » ni « SFIO Priority »
-    (inutilisés selon Microsoft) ; description honnête (effet faible).
-    « Tout annuler » remet quand même ce qu'avaient écrit les anciennes versions.
-  - Score : 2 points de plus (réglages nuisibles, diagnostic) ; « Mode Jeu » et
-    « Priorité aux jeux » comptés seulement si la valeur est vraiment en place.
-
-CORRECTIFS v0.1 bêta (version interne 5.14)
-  - « Tout annuler » remettait le DNS en automatique même s'il avait été réglé à
-    la main : le DNS d'origine est maintenant bien lu (et l'indication manuel /
-    automatique de Système > Réseau est juste).
-  - « Désactiver l'hibernation » n'est plus coché par défaut, et n'est jamais
-    appliqué sur un PC avec batterie (même sans le profil PC portable).
-  - Point de restauration : « créé » seulement s'il vient vraiment d'être créé ;
-    sinon, un point de moins de 10 minutes est réutilisé et c'est dit clairement.
-  - Session de jeu : les applis sont relancées avec leurs options d'origine et tes
-    droits normaux (plus de fenêtre de l'Explorateur ouverte par erreur).
-  - Un réglage indisponible (Edge absent, hibernation sur batterie) reste grisé
-    après une opération.
-  - Pilotes : le lien ASRock cherche directement le modèle de ta carte mère.
-  - Spotify : installé avec le chemin complet de winget.
-  - TRIM : l'état d'origine est aussi gardé sur les anciens Windows 10.
-
-NOUVEAUTÉ v0.1 bêta (version interne 5.13)
-  - Tableau de bord : la carte « Carte graphique » affiche le nom de la carte
-    (comme le processeur), au lieu de la mémoire vidéo. Un nom trop long est
-    coupé avec des points de suspension. Si aucune carte n'est détectée :
-    « Carte graphique ». La mémoire vidéo reste visible dans Matériel.
-  - Badges d'options (SÛR, NON RÉVERSIBLE, AVANCÉ, DÉFINITIF, et les badges
-    d'impact) : le texte n'est plus en gras (couleurs, icônes et majuscules
-    inchangés).
-
-NOUVEAUTÉ v0.1 bêta (version interne 5.12)
-  - Paramètres > « Signaler un bug (Discord) » : ouvre le serveur Discord de LuKZyR
-    (https://discord.gg/2RrjqvC5vv) dans le navigateur. Si le navigateur ne s'ouvre
-    pas, le lien est copié pour le coller toi-même.
-  - Le message de plantage au démarrage, plantage-demarrage.txt et
-    erreurs-interface.txt indiquent où signaler le bug (lien Discord).
-
-CORRECTIF v0.1 bêta (version interne 5.11)
-  - « Moins de pub et de suivi » : sur Windows 11 récent (24H2 et plus), Windows protège
-    certains réglages (widgets, fil d'actualités...) par un pilote système : même en
-    administrateur, aucun programme non-Microsoft ne peut les modifier. Ce n'était donc
-    pas une panne. Ces réglages sont maintenant affichés « ignoré (protégé par
-    Windows) » au lieu d'« ÉCHEC », et l'appli essaie d'abord un réglage équivalent du
-    compte (bouton Widgets masqué). Si tout est protégé, l'appli explique comment
-    masquer les widgets à la main (clic droit sur la barre des tâches > Paramètres).
-  - Rien n'est forcé : pas de prise de possession ni de changement des droits des
-    clés de Windows.
-  - « Tout annuler » traite ces réglages de la même façon (ignorés, pas d'échec ; une
-    valeur déjà à son état d'origine n'est pas réécrite).
-
-CORRECTIF v0.1 bêta (version interne 5.10)
-  - Plantage au 1er changement de page réparé (« System.OverflowException » dans
-    LkFade.OnPaint) : le fondu des pages était dessiné une fois avant d'avoir sa durée
-    (division 0/0), ce qui donnait une position hors limites. Corrigé, et toutes les
-    valeurs du fondu sont maintenant bornées.
-  - Tous les contrôles dessinés (cartes, boutons, anneau de score, barres, icônes...)
-    vérifiés aux tailles 0x0, 1x1, petites et grandes ; les cas limites (dégradé de
-    hauteur 0, anneau trop petit, couleur calculée sur une valeur invalide) sont gérés.
-  - Filet de sécurité : si un dessin ou une action de l'interface échoue quand même,
-    l'erreur est écrite dans C:\ProgramData\Lukzyr\erreurs-interface.txt et l'appli
-    continue (plus de boîte « exception non gérée »). Envoie ce fichier en cas de souci.
-
-CORRECTIF v0.1 bêta (version interne 5.9)
-  - Démarrage réparé : la 5.8 s'arrêtait avec « Les composants de l'interface n'ont pas
-    pu être compilés ». Ce n'était pas .NET : Windows PowerShell 5.1 traite le moindre
-    avertissement du compilateur C# comme une erreur, et un avertissement (CS1690)
-    bloquait toute l'interface. Le code est corrigé et les avertissements ne peuvent
-    plus empêcher le démarrage.
-  - Si l'appli ne démarre pas, le message et C:\ProgramData\Lukzyr\plantage-demarrage.txt
-    donnent maintenant l'erreur exacte (texte du compilateur, versions de PowerShell
-    et de Windows) : envoie ce fichier pour qu'on corrige vite.
-
-NOUVEAUTÉS v0.1 bêta — nouvelle interface (version interne 5.8)
-  - Barre latérale à gauche (remplace les onglets du haut) : logo, recherche toujours
-    visible, une icône par section, encadré « Tout est annulable » + « Tout annuler ».
-    La fenêtre est un peu plus large (la barre ne prend pas de place aux pages).
-  - Tableau de bord refait : salutation et état du PC, score d'optimisation honnête
-    (lecture seule, détail point par point), carte des profils en 1 clic, 4 cartes
-    en direct avec courbe, accès rapide (Session de jeu, Espace disque, Démarrage,
-    Nettoyage). Les tuiles et le gros bandeau disparaissent.
-  - Toutes les pages et fonctions de la 5.7 sont conservées (fluidité, thèmes clair et
-    sombre, français / anglais, animations légères).
-
-NOUVEAUTÉS v0.1 bêta — interface et nouveautés (version interne 5.7)
-  Interface plus fluide :
-  - Changement de page sans saccade : la page est « photographiée » une fois et
-    l'image glisse (avant : des dizaines de fenêtres déplacées à chaque image).
-  - Cartes dessinées hors écran (plus de scintillement au survol ou au défilement).
-    Paramètres > « Rendu lissé » permet de le couper si une carte s'affiche mal.
-  - Défilement doux à la molette, barre de défilement attrapable à la souris.
-  - Compteur « N réglages » calculé une seule fois après une série de clics
-    (un profil cochait ~20 cases = 20 calculs avant).
-  - Polices et icônes gardées en mémoire, pages vidées proprement (mémoire rendue).
-  - Changement de thème en une seule image, sans animer chaque carte.
-  - Lectures lentes (GPU, température, mise à jour, espace disque) en arrière-plan.
-  Présentation : grille régulière (marges de 8 px), cartes avec bordure fine,
-  titres de section avec barre dégradée cyan → violet (couleurs du logo), boutons
-  principaux en dégradé, badges harmonisés.
-  Nouveautés : moniteur en direct (CPU, GPU, VRAM, RAM, températures), Session de
-  jeu, Espace disque, Rapport système, version et âge du pilote graphique, impact
-  des applis au démarrage. Toutes en lecture seule ou annulables.
-  Mise à jour : la vérification marche enfin (voir MISE À JOUR DE L'APPLI) :
-  l'adresse était vide, donc rien n'était jamais vérifié.
-
-NOUVEAUTÉS v0.1 bêta — correctifs (version interne 5.6)
-  - Nouveau nom : LuKZyR Optimisation (exe « LuKZyR Optimisation.exe ») et nouveau
-    logo (dégradé cyan-violet) : icône, exe, écran de chargement, barre de titre,
-    À propos. Réglages et sauvegardes toujours dans HKCU\Software\Lukzyr et
-    C:\ProgramData\Lukzyr : rien à migrer, « Tout annuler » marche toujours.
-  - Les scripts signalent enfin leurs échecs (code d'erreur) : le résumé dit « avec des
-    erreurs » au lieu de « tout a réussi », et « point de restauration créé » n'apparaît
-    que s'il l'a vraiment été. Point de restauration impossible = l'appli demande avant
-    de continuer.
-  - La fréquence des points de restauration de Windows est sauvegardée AVANT d'être
-    changée, puis remise aussitôt (avant : elle pouvait rester à 0).
-  - Edge n'est désinstallé que si un autre navigateur est vraiment installé ; échec
-    signalé si Edge est toujours là.
-  - Badges honnêtes : nouveau badge « NON RÉVERSIBLE » ; OneDrive passe en DÉFINITIF.
-  - winget lancé par son chemin complet (pilotes, LibreHardwareMonitor, applis).
-  - « Tout annuler » : DNS IPv4 et IPv6 remis séparément ; plan d'alimentation recréé
-    repéré par son identifiant (et supprimé à l'annulation) ; hibernation et TRIM
-    vérifiés ; TRIM aussi sur les SSD NVMe de type « inconnu ».
-  - VBS : texte honnête (gain variable, peut rester actif avec Hyper-V / WSL2).
-  - Débloat : résultat vérifié pour chaque appli, retrait pour tous les comptes indiqué,
-    beaucoup plus rapide.
-  - Démarrage : état réel des logiciels de sécurité affiché.
-  - APPLIQUER : choix « tout » ou « seulement cette page ».
-  - Mises à jour : https obligatoire, délai court, empreinte SHA-256 vérifiée.
-  - Plantage au démarrage : message clair + C:\ProgramData\Lukzyr\plantage-demarrage.txt ;
-    refus de la demande administrateur expliqué.
-  - Fermer l'appli pendant une opération arrête aussi les programmes lancés.
-  - Scripts lancés seuls : la relance en administrateur garde les paramètres.
-  - Divers : disque « % utilisés », vitesse RAM et alerte XMP justes, Spotify vérifié,
-    onduleur plus pris pour une batterie de portable, avertissement Curve Optimizer,
-    nettoyage Temp sans suivre les liens, gain mesuré sur le bon disque.
-
-NOUVEAUTÉS v0.1 bêta (version interne 5.5)
-  - Nouveaux réglages, tous remis par « Tout annuler » : optimisations des jeux en
-    fenêtre, optimisations VRR, applis de démarrage sans délai, Edge sans préchargement
-    (si Edge est installé), plan « Utilisation normale » (profil Équilibré et PC
-    portable ; conseillé pour Ryzen), applis du Store en arrière-plan (décoché, peut
-    retarder certaines notifications).
-  - Nettoyage des composants Windows (WinSxS) : décoché par défaut, sans /ResetBase
-    (les mises à jour restent désinstallables).
-  - Plan « Performances élevées » au lieu de « Performances optimales », avec un texte
-    honnête : gain faible (0 à 2 %).
-  - Section VÉRIFICATIONS (page Performance) : lecture seule + bouton vers le réglage.
-  - Animations plus douces (apparition échelonnée des éléments, dégradé du logo sur
-    les barres) mais plus économes : un seul minuteur qui s'arrête dès que rien ne
-    bouge, rien au repos, pause quand la fenêtre est réduite ou inactive, réglage
-    Windows respecté, option « Animations réduites ». Jauges du tableau de bord lues
-    seulement quand il est affiché ; plus de lecture de la carte graphique en boucle.
-
-NOUVEAUTÉS v0.1 bêta — interface épurée (version interne 5.4)
-  - Interface plus légère : moins d'encadrés et de décorations, plus d'espace, une seule
-    couleur d'accent (violet) ; l'orange et le rouge ne servent plus qu'aux mises en garde.
-  - Tableau de bord recentré sur l'essentiel : le choix du profil, le bouton OPTIMISER,
-    trois infos clés (processeur, mémoire, disque système) et trois lignes d'état.
-    Les raccourcis vers les sections passent par les onglets du haut.
-  - Moins de tailles et de couleurs de texte, icônes fines sans
-    pastilles colorées, sous-pages en simple texte.
-  - Animations conservées mais plus discrètes (glissement de page court, pas de halo).
-  - Aucun changement dans ce que l'appli modifie sur Windows ; thèmes clair/sombre et
-    français/anglais inchangés.
-
-NOUVEAUTÉS v0.1 bêta (version interne 5.3)
-  - Écran de chargement corrigé : sur certains PC rapides il pouvait rester au premier
-    plan, figé (ex. « Prêt 65 % »), devant la fenêtre. Il est maintenant indépendant de
-    PowerShell et se ferme par plusieurs chemins (dès que la fenêtre principale est
-    visible, au plus tard 2 s après, à la fermeture de l'appli, et sécurité de 3 s). La
-    barre finit toujours à 100 % puis s'efface en fondu, sans flash du Bureau.
-  - « Ouvrir les journaux » / « Ouvrir le dossier des journaux » : crée le dossier s'il
-    manque, l'ouvre dans l'Explorateur, et affiche un message clair (chemin copié) si
-    Windows n'a pas ouvert la fenêtre. « Exporter le journal » : message en cas d'erreur.
-  - Température : plusieurs sources + explication + LibreHardwareMonitor en option
-    (voir TEMPÉRATURE). Température de la carte graphique si disponible.
-  - Mon PC : vraie quantité de mémoire vidéo (même au-delà de 4 Go), carte
-    graphique dédiée affichée en premier.
-  - Windows 11 23H2 / 24H2 : suppression de l'appli Copilot fiabilisée (appli par appli,
-    composants système laissés en place, ne revient pas pour les nouveaux comptes).
-  - Animations plus fluides : glissement des pages adouci, halo au survol des cartes,
-    onde douce et anneau de progression autour du bouton OPTIMISER, alertes en fondu.
-    Toujours désactivables (Paramètres > Animations).
-  - Badge « BÊTA » à côté de LuKZyR, numéro v0.1 bêta partout (écran de chargement,
-    À propos, propriétés de l'exe : version 0.1.0.0 / 0.1.0-beta).
-  - Coins arrondis sous Windows 11 pour les écrans de chargement.
-
-NOUVEAUTÉS v5.2
-  - Écran de chargement dès le double-clic : logo, LuKZyR, cercle qui tourne, barre de
-    progression avec pourcentage et l'étape en cours (Détection du processeur, Carte
-    graphique, Carte mère, Mémoire, Disques, Préparation de l'interface...). Il ne se fige
-    jamais (il tourne à part), suit le thème clair / sombre et la langue, puis s'efface en
-    fondu quand la fenêtre apparaît. Le lanceur « LuKZyR Optimisation.exe » l'affiche
-    lui aussi tout de suite. Si une détection échoue, l'appli s'ouvre quand même (détail
-    dans le Journal).
-  - Nouvelles icônes partout : un seul jeu cohérent (traits arrondis, même épaisseur),
-    dessinées en vectoriel donc nettes à 100, 125 et 150 % : onglet Paramètres, boutons
-    thème / réduire / fermer, tuiles et cartes du Tableau de bord, alertes, options,
-    badges SÛR / AVANCÉ / DÉFINITIF, recherche, résumé, bouton « Tout annuler ».
-    Pastilles colorées assorties au violet, en thème clair comme en sombre.
-  - Le logo de l'appli et de l'exe ne change pas : il se remplace toujours dans assets.
-
-NOUVEAUTÉS v5.1
-  - Onglets instantanés : le soulignement et l'onglet actif suivent le clic tout de suite.
-    Les lectures lentes (applis au démarrage, tâches planifiées, santé des disques,
-    alertes du Tableau de bord) se font maintenant en arrière-plan : la fenêtre ne se
-    fige plus, un message « Lecture... » s'affiche le temps de les faire.
-  - OPTIMISER : barre de progression et étape en cours dans le bandeau
-    (« Étape 3/5 · ... »), puis une fenêtre de résumé : nombre de réglages appliqués,
-    durée, liste des réglages, erreurs éventuelles, et choix « Redémarrer maintenant »
-    ou « Plus tard » (plus de redémarrage sans le demander).
-  - Compteurs clairs : « 15 réglages » sur le profil = 15 réglages dans le résumé.
-    Le compteur du bas sépare réglages, applis et pilotes.
-  - Recherche d'un réglage (en haut à droite ou Ctrl+F) : tape « télémétrie »,
-    « souris », « DNS »... puis Entrée pour aller directement à l'option.
-  - Bulles d'aide sur les options et sur les badges SÛR / AVANCÉ / DÉFINITIF.
-  - Journal : messages d'erreur plus clairs, bouton « Exporter le journal » (fichier
-    texte sur le Bureau, avec la config du PC) et « Ouvrir le dossier des journaux ».
-  - L'appli rouvre la dernière page et à la même place sur l'écran.
-  - Interface : thème clair plus lisible (gris et couleurs plus contrastés), dessin
-    sans scintillement, titres jamais coupés (en anglais aussi), fenêtre réduite
-    automatiquement si l'écran est petit avec la mise à l'échelle 125 / 150 %.
-
-NOUVEAUTÉS v5.0
-  - Nouvelle interface : onglets en haut avec soulignement animé, Tableau de bord avec
-    « Optimiser en 1 clic » (profil + gros bouton OPTIMISER qui pulse), jauges, alertes
-    réelles et tuiles vers chaque section.
-  - Options reclassées en 8 sections : Tableau de bord, Performance, Nettoyage et
-    confidentialité, Applications, Système, Matériel, Journal, Paramètres (la page Outils
-    disparaît : ses boutons sont rangés là où on les cherche).
-  - Badges SÛR / AVANCÉ / DÉFINITIF sur chaque option, avec confirmation pour AVANCÉ et
-    DÉFINITIF.
-  - Télémétrie séparée du débloat : interrupteur « Réduire la télémétrie » dans
-    Confidentialité (annulable avec « Tout annuler »).
-  - Logo remplaçable en un seul endroit (assets) + Compiler-Lanceur.bat pour l'exe.
-
-NOUVEAUTÉS v4.0
-  - « Tout annuler » : vraie annulation des réglages (sauvegarde JSON des valeurs d'origine).
-  - Profils en un clic : Gaming max, Équilibré, PC portable (conseillé sur portable).
-  - Mise à jour de l'appli : vérification d'un version.json, bandeau + téléchargement.
-  - Nouvelle page Démarrage : activer / désactiver les applis lancées avec Windows.
-  - Nouvelle page Réseau : DNS (Automatique, Cloudflare, Google, Quad9) + vider le cache.
-  - Nouvelle page Santé : disques, espace libre, température, mémoire, alertes.
-  - Applications : EA app, Battle.net, GOG Galaxy, 7-Zip, VLC, OBS Studio, en sections.
-  - Thème clair / sombre (Outils ou bouton soleil en haut), changé en direct.
-  - Interface en anglais (Outils > Langue ; par défaut la langue de Windows).
-  - Vrai lanceur « LuKZyR Optimisation.exe » avec l'icône (le .bat reste en secours).
-
-NOUVEAUTÉS v3.2
-  - Interface animée, légère et fluide : ouverture/fermeture en fondu,
-    indicateur violet qui glisse vers la page active, survols en douceur,
-    changement de page en glissé, interrupteurs qui glissent, barres et
-    chiffres qui défilent, bouton APPLIQUER qui pulse pendant l'exécution.
-  - Optimisation : nouveau réglage « Désactiver l'Optimisation de la distribution »
-    (Windows ne partage plus tes mises à jour avec d'autres PC ; Windows Update
-    continue de fonctionner normalement).
-  - Outils > Animations : les couper pour un PC lent (le choix est mémorisé).
-    Par défaut, suit le réglage Windows « Afficher les animations ».
-  - Spotify s'installe aussi quand le Contrôle de compte (UAC) est désactivé
-    (lancement avec des droits normaux, l'installeur Spotify refusant l'admin).
-
-NOUVEAUTÉS v3.1
-  - Page BIOS : guide personnalisé selon la carte mère détectée (MSI, ASUS,
-    Gigabyte/AORUS, ASRock, Biostar, NZXT, PC de marque et portables).
-  - Avertit si la RAM tourne sous sa vitesse annoncée (XMP/EXPO désactivé).
+NOTES DE VERSION — v0.2 bêta (build 6.4)
+  - Écran de chargement repensé en clair et en sombre. L'étape en cours,
+    le pourcentage et le temps écoulé sont plus lisibles.
+  - L'écran se ferme après le rendu de la fenêtre principale, avec un
+    fondu court ou immédiatement si les animations sont réduites.
+  - Le lanceur continue de surveiller PowerShell pendant le chargement
+    pour signaler les erreurs qui empêchent l'ouverture.

@@ -16,14 +16,14 @@ annulable en un clic avec **« Tout annuler »**.
 
 ## Notes de version
 
-### v0.2 bêta · build 6.3
+### v0.2 bêta · build 6.4
 
-- Les pages restent lisibles pendant le fondu et le défilement interrompt la
-  transition. Le mode réduit arrête les pulsations et le défilement animé en cours.
-- **Système → Explorateur** propose de masquer séparément les fichiers récents
-  et les dossiers fréquents dans l’Explorateur. Les deux choix sont décochés
-  par défaut et réversibles avec **Tout annuler**.
-- Une opération en échec conserve la date de la dernière optimisation réussie.
+- Écran de chargement redessiné en clair et en sombre, avec une étape, un
+  pourcentage et un temps écoulé plus lisibles.
+- Le chargement s’efface après le rendu de la fenêtre principale, avec un
+  fondu court ou directement si les animations sont réduites.
+- Le lanceur continue de surveiller PowerShell pendant le chargement, pour
+  signaler les erreurs qui empêchent l’ouverture.
 
 ## Aperçu
 
@@ -104,7 +104,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.3](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.3.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.4](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.4.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.
@@ -125,6 +125,8 @@ dépôt) et ne se met jamais à jour sans ton accord.
    publier la mise à jour.
 
 ### Depuis les sources
+
+Les sources du build publié sont incluses dans le ZIP de la section Installation.
 
 Les sources ne contiennent aucun exe ni DLL compilé. Pour les recréer avec le compilateur C# fourni
 avec Windows (.NET Framework 4, rien à installer) :

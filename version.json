@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.3",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/18f67eb78e9029e59fd6e43fa68af7c43e21dffd/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.3.zip",
-  "notes": "Fondu de page plus discret et mode animations réduites corrigé. Deux options réversibles dans Système > Explorateur masquent indépendamment les fichiers récents et les dossiers fréquents. Les échecs n’écrasent plus la date du dernier succès.",
-  "sha256": "d260eccf268d3fca66e92b2ba47a7989ddc676bb4077a03a0a181ba1d09c6003"
+  "build": "6.4",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/8422fe9fcde3b4d2bed7b39a4183b215a31073ba/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.4.zip",
+  "notes": "Écran de chargement redessiné en clair et en sombre. Le fondu attend le rendu de la fenêtre principale, respecte les animations réduites et le lanceur surveille les erreurs jusqu’à l’ouverture.",
+  "sha256": "1d40028f8c4736ae677bed72b9e90704ed4e4dcbe5d9bbfb1cc683d01c1f83b2"
 }
