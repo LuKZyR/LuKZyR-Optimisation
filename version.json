@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.2",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/b4c98650348d4da6a24cbf5f5c5e8176c63b2a78/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.2.zip",
-  "notes": "Logo LuKZyR et identité commune dans la barre des tâches pour le lanceur, le chargement et la fenêtre principale.",
-  "sha256": "884e22cb7c4099c40c20c6e00262e52eeb1bb666fa8c7c4d1889f5022bd4a60a"
+  "build": "6.3",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/18f67eb78e9029e59fd6e43fa68af7c43e21dffd/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.3.zip",
+  "notes": "Fondu de page plus discret et mode animations réduites corrigé. Deux options réversibles dans Système > Explorateur masquent indépendamment les fichiers récents et les dossiers fréquents. Les échecs n’écrasent plus la date du dernier succès.",
+  "sha256": "d260eccf268d3fca66e92b2ba47a7989ddc676bb4077a03a0a181ba1d09c6003"
 }

@@ -16,11 +16,14 @@ annulable en un clic avec **« Tout annuler »**.
 
 ## Notes de version
 
-### v0.2 bêta · build 6.2
+### v0.2 bêta · build 6.3
 
-- La barre des tâches de Windows associe le logo **LuKZyR** au lanceur, à l’écran
-  de chargement et à la fenêtre principale. Un raccourci épinglé depuis
-  l’application relance le lanceur LuKZyR.
+- Les pages restent lisibles pendant le fondu et le défilement interrompt la
+  transition. Le mode réduit arrête les pulsations et le défilement animé en cours.
+- **Système → Explorateur** propose de masquer séparément les fichiers récents
+  et les dossiers fréquents dans l’Explorateur. Les deux choix sont décochés
+  par défaut et réversibles avec **Tout annuler**.
+- Une opération en échec conserve la date de la dernière optimisation réussie.
 
 ## Aperçu
 
@@ -101,7 +104,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.2](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.2.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.3](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.3.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.
