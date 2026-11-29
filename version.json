@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.7",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/a61b398ba307816e1352c28919cc0ed60a4ae51d/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.7.zip",
-  "notes": "Fusion v0.1 / build 6.5. Corrections du chargement, de la navigation, de la touche Entrée dans la recherche, de la détection de la batterie et de la récupération des sessions de jeu.",
-  "sha256": "21cd523ac64cfb0a7fb530d0544d420eeea97fd95ea7e8585fa7e899c6a800c7"
+  "build": "6.8",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/ba51dd9adebd4ff1bb233f2d2554a7bed0301373/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.8.zip",
+  "notes": "Icônes rétablies sous Windows PowerShell 5.1, indication de recherche intégrée au champ et contours des cartes d’accueil corrigés.",
+  "sha256": "ef81f3091e5fd372acab32930da3002380832672ddb8d48af08e40b46a5c8ad1"
 }

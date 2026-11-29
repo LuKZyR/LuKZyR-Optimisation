@@ -3,7 +3,7 @@
 =====================================================
 
 VERSION BÊTA
-  LuKZyR Optimisation v0.2 bêta (build 6.7). Cette bêta a été
+  LuKZyR Optimisation v0.2 bêta (build 6.8). Cette bêta a été
   testée, mais sur peu de PC différents. Si quelque chose cloche : Journal >
   « Exporter le journal », puis envoie le fichier avec une description du problème.
   Les numéros de version publics repartent de 0.1 (les anciennes « v5.x » étaient des
@@ -173,8 +173,8 @@ MISE À JOUR DE L'APPLI
   Fichier version.json (à la racine du dépôt, branche main) :
          {
            "version": "0.2 bêta",
-           "build": "6.7",
-           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.7.zip",
+           "build": "6.8",
+           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.8.zip",
            "notes": "Corrections et nouveautés",
            "sha256": ""
          }
@@ -242,16 +242,10 @@ CHANGER LE LOGO
        (.NET Framework 4, rien à installer). L'explorateur peut garder l'ancienne
        icône en cache quelques minutes.
 
-NOTES DE VERSION — v0.2 bêta (build 6.7)
-  - Le changement d'onglet masque toutes les autres pages, comme en 5.17.
-    Une lecture de Santé terminée en arrière-plan ne fait plus réapparaître
-    son panneau par-dessus la page active.
-  - L'écran de chargement passe la main quand la fenêtre est prête. Un
-    relais de secours hérité de la 5.17 protège la fin du démarrage.
-  - La détection matérielle utilise les résultats disponibles sans relancer
-    les lectures lentes. Un état de batterie inconnu protège l'hibernation.
-  - Les nettoyages respectent les dossiers redirigés. Les erreurs d'écriture
-    sont signalées et une session est conservée si une relance échoue.
-  - La touche Entrée ouvre à nouveau le résultat sélectionné dans la
-    recherche. Le rapport HTML et les animations légères sont conservés.
-    Le ZIP inclut les tests sous Windows.
+NOTES DE VERSION — v0.2 bêta (build 6.8)
+  - Les icônes de navigation, des profils, des cartes et des commandes
+    de fenêtre s'affichent avec Windows PowerShell 5.1.
+  - Le champ de recherche affiche « Rechercher » tant qu'il est vide,
+    même au clavier. Ctrl+F place le curseur dans le champ.
+  - Sur l'accueil, le fond du score se prolonge derrière les lignes
+    d'état. Les chevrons laissent les contours des accès rapides visibles.

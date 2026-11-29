@@ -16,20 +16,12 @@ annulable en un clic avec **« Tout annuler »**.
 
 ## Notes de version
 
-### v0.2 bêta · build 6.7
+### v0.2 bêta · build 6.8
 
-- Le changement d’onglet masque toutes les autres pages, comme en 5.17.
-  Les résultats d’une lecture terminée en arrière-plan restent sur leur page.
-- L’écran de chargement attend le premier rendu de la fenêtre principale. Le
-  relais de secours assure aussi l’ouverture après un incident de rendu.
-- La détection du matériel conserve les résultats disponibles en cas de
-  lecture lente ou indisponible. L’hibernation reste protégée si l’état de
-  la batterie est inconnu.
-- Le nettoyage ignore les liens et dossiers redirigés, les échecs d’écriture
-  sont signalés et une session est conservée si une application ne redémarre pas.
-- La touche Entrée ouvre le résultat de recherche sélectionné.
-- Le ZIP inclut les tests de démarrage, de navigation, de recherche,
-  de mise à jour et de restauration simulée.
+- Les icônes de navigation, des profils, des cartes et des commandes de fenêtre s’affichent avec Windows PowerShell 5.1.
+- Le champ de recherche affiche « Rechercher » tant qu’il est vide, même au clavier. Ctrl+F place le curseur dans le champ.
+- Sur l’accueil, le fond du score se prolonge derrière les lignes d’état. Les chevrons laissent les contours des accès rapides visibles.
+- Les tests Windows du ZIP vérifient le tracé des pictogrammes à trois tailles, dans les deux thèmes.
 
 ## Aperçu
 
@@ -110,7 +102,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.7](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.7.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.8](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.8.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.
