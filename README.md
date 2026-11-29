@@ -16,17 +16,20 @@ annulable en un clic avec **« Tout annuler »**.
 
 ## Notes de version
 
-### v0.2 bêta · build 6.5
+### v0.2 bêta · build 6.7
 
-- Les composants graphiques sont inclus précompilés dans le ZIP. L’écran
-  de chargement se prépare en parallèle des autres tâches du démarrage.
-- Le contenu des pages apparaît directement, avec un fondu bref sur le titre.
-  Les effets remplacés s’arrêtent à l’image suivante et le mode réduit
-  raccourcit ou supprime les mouvements.
-- Les mesures du tableau de bord se mettent en veille sur les autres pages
-  ou quand la fenêtre est réduite.
-- Nouvel écran de démarrage dans les deux thèmes, avec le logo à gauche,
-  l’étape courante, le pourcentage et le temps écoulé.
+- Le changement d’onglet masque toutes les autres pages, comme en 5.17.
+  Les résultats d’une lecture terminée en arrière-plan restent sur leur page.
+- L’écran de chargement attend le premier rendu de la fenêtre principale. Le
+  relais de secours assure aussi l’ouverture après un incident de rendu.
+- La détection du matériel conserve les résultats disponibles en cas de
+  lecture lente ou indisponible. L’hibernation reste protégée si l’état de
+  la batterie est inconnu.
+- Le nettoyage ignore les liens et dossiers redirigés, les échecs d’écriture
+  sont signalés et une session est conservée si une application ne redémarre pas.
+- La touche Entrée ouvre le résultat de recherche sélectionné.
+- Le ZIP inclut les tests de démarrage, de navigation, de recherche,
+  de mise à jour et de restauration simulée.
 
 ## Aperçu
 
@@ -107,7 +110,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.5](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.5.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.7](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.7.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.
@@ -123,9 +126,15 @@ dépôt) et ne se met jamais à jour sans ton accord.
 2. Remplace les **Notes de version** de ce README et de `LISEZ-MOI.txt` par
    celles du build publié. Mets le numéro public, le build et les changements
    dans chaque note, puis actualise le lien de la section **Installation**.
-3. Renseigne le build, le lien HTTPS du ZIP, le résumé et l’empreinte SHA-256
+3. Après le dépôt du ZIP, le workflow **Validation Windows** exécute
+   les tests sur Windows Server 2022 et 2025.
+4. Renseigne le build, le lien HTTPS du ZIP, le résumé et l’empreinte SHA-256
    dans `version.json`. Vérifie le téléchargement et son empreinte avant de
    publier la mise à jour.
+
+Pour tester un ZIP extrait, ouvre Windows PowerShell dans le dossier de
+l’application et lance `tests\Tester-Windows.ps1`. Dans une console ouverte
+en administrateur, le test vérifie aussi le lanceur EXE.
 
 ### Depuis les sources
 

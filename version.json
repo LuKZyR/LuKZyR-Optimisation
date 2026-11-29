@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.5",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/7b634fcb9b62c3910793262e3e74111a6283b9de/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.5.zip",
-  "notes": "Composants graphiques précompilés, écran de démarrage repensé dans les deux thèmes, navigation plus légère et mesures du tableau de bord en veille hors de la page.",
-  "sha256": "5cc12d397ef450e10f7b05cabb270dbdee001adcba7f77695c2bf464488f16b9"
+  "build": "6.7",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/a61b398ba307816e1352c28919cc0ed60a4ae51d/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.7.zip",
+  "notes": "Fusion v0.1 / build 6.5. Corrections du chargement, de la navigation, de la touche Entrée dans la recherche, de la détection de la batterie et de la récupération des sessions de jeu.",
+  "sha256": "21cd523ac64cfb0a7fb530d0544d420eeea97fd95ea7e8585fa7e899c6a800c7"
 }
