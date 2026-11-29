@@ -25,7 +25,7 @@ jobs:
       matrix:
         windows: [windows-2022, windows-2025]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 2
       - name: Extraire et tester le ZIP publié
@@ -35,18 +35,24 @@ jobs:
           REVISION_PRECEDENTE: ${{ github.event.before }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:ARCHIVE_DEMANDEE) {
-            if ($env:ARCHIVE_DEMANDEE -notmatch '^LuKZyR-Optimisation-v[0-9.]+-beta-build-[0-9.]+\.zip$') { throw 'Nom du ZIP incorrect.' }
-            $archives = @("downloads/$env:ARCHIVE_DEMANDEE")
-          } else {
-            $archives = @(git diff --name-only --diff-filter=AM $env:REVISION_PRECEDENTE HEAD -- downloads/ | Where-Object { $_ -match '^downloads/.+\.zip$' })
-            if ($LASTEXITCODE -ne 0) { throw 'Impossible de retrouver le ZIP de cette publication.' }
-          }
-          if (-not $archives.Count) { throw 'Aucun ZIP à tester.' }
-          foreach ($archive in $archives) {
-            $dossier = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
-            Expand-Archive -LiteralPath $archive -DestinationPath $dossier
-            $test = Join-Path $dossier 'LuKZyR-Optimisation/tests/Tester-Windows.ps1'
-            if (-not (Test-Path -LiteralPath $test)) { throw "Tests Windows absents du ZIP $archive." }
-            & $test
+          try {
+            if ($env:ARCHIVE_DEMANDEE) {
+              if ($env:ARCHIVE_DEMANDEE -notmatch '^LuKZyR-Optimisation-v[0-9.]+-beta-build-[0-9.]+\.zip$') { throw 'Nom du ZIP incorrect.' }
+              $archives = @("downloads/$env:ARCHIVE_DEMANDEE")
+            } else {
+              $archives = @(git diff --name-only --diff-filter=AM $env:REVISION_PRECEDENTE HEAD -- downloads/ | Where-Object { $_ -match '^downloads/.+\.zip$' })
+              if ($LASTEXITCODE -ne 0) { throw 'Impossible de retrouver le ZIP de cette publication.' }
+            }
+            if (-not $archives.Count) { throw 'Aucun ZIP à tester.' }
+            foreach ($archive in $archives) {
+              $dossier = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+              Expand-Archive -LiteralPath $archive -DestinationPath $dossier
+              $test = Join-Path $dossier 'LuKZyR-Optimisation/tests/Tester-Windows.ps1'
+              if (-not (Test-Path -LiteralPath $test)) { throw "Tests Windows absents du ZIP $archive." }
+              & $test
+            }
+          } catch {
+            $detail = "$($_.Exception.Message)`n$($_.ScriptStackTrace)".Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host "::error title=Validation Windows::$detail"
+            throw
           }
