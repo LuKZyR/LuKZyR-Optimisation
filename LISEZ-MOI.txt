@@ -3,7 +3,7 @@
 =====================================================
 
 VERSION BÊTA
-  LuKZyR Optimisation v0.2 bêta (build 6.6). Cette bêta a été
+  LuKZyR Optimisation v0.2 bêta (build 6.5). Cette bêta a été
   testée, mais sur peu de PC différents. Si quelque chose cloche : Journal >
   « Exporter le journal », puis envoie le fichier avec une description du problème.
   Les numéros de version publics repartent de 0.1 (les anciennes « v5.x » étaient des
@@ -173,8 +173,8 @@ MISE À JOUR DE L'APPLI
   Fichier version.json (à la racine du dépôt, branche main) :
          {
            "version": "0.2 bêta",
-           "build": "6.6",
-           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.6.zip",
+           "build": "6.5",
+           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.5.zip",
            "notes": "Corrections et nouveautés",
            "sha256": ""
          }
@@ -242,13 +242,13 @@ CHANGER LE LOGO
        (.NET Framework 4, rien à installer). L'explorateur peut garder l'ancienne
        icône en cache quelques minutes.
 
-NOTES DE VERSION — v0.2 bêta (build 6.6)
-  - La fenêtre s'ouvre pendant que Windows détecte le matériel. Le tableau
-    de bord et l'onglet Matériel affichent les résultats au fil des lectures.
-  - Les options liées à la batterie et à la carte graphique attendent les
-    données nécessaires. L'hibernation reste protégée si l'état de la batterie
-    est inconnu ou si une batterie est détectée.
-  - Les tests du ZIP vérifient le démarrage pendant une lecture lente,
-    le retour sur Performance, la recherche, le mode animations réduites
-    et la restauration simulée. Sous Windows, ouvre une console dans le
-    dossier de l'application et lance tests\Tester-Windows.ps1.
+NOTES DE VERSION — v0.2 bêta (build 6.5)
+  - Les composants graphiques sont fournis précompilés. L'écran de
+    chargement démarre en parallèle et suit les étapes de l'application.
+  - La navigation affiche la page directement, avec un fondu court sur le
+    titre. Les animations remplacées s'arrêtent et le réglage réduit
+    raccourcit ou supprime les mouvements.
+  - Les mesures du tableau de bord se mettent en veille sur les autres
+    pages ou quand la fenêtre est réduite.
+  - Écran de démarrage repensé en clair et en sombre, avec le logo à gauche,
+    l'étape courante, la progression et le temps écoulé.

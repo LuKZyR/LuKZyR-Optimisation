@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.6",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/ebd7812dc038aac735c31cf5822d4c04f8db24b6/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.6.zip",
-  "notes": "Démarrage pendant la détection du matériel, données affichées progressivement et réglages dépendants protégés. Tests Windows de démarrage, navigation, recherche et restauration simulée.",
-  "sha256": "89d7f748e1cd7078264b32d36001daacdcb899aafcb2f1c315e2117b3121820b"
+  "build": "6.5",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/7b634fcb9b62c3910793262e3e74111a6283b9de/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.5.zip",
+  "notes": "Composants graphiques précompilés, écran de démarrage repensé dans les deux thèmes, navigation plus légère et mesures du tableau de bord en veille hors de la page.",
+  "sha256": "5cc12d397ef450e10f7b05cabb270dbdee001adcba7f77695c2bf464488f16b9"
 }
