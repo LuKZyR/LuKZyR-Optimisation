@@ -16,12 +16,11 @@ annulable en un clic avec **« Tout annuler »**.
 
 ## Notes de version
 
-### v0.2 bêta · build 6.8
+### v0.2 bêta · build 6.9
 
-- Les icônes de navigation, des profils, des cartes et des commandes de fenêtre s’affichent avec Windows PowerShell 5.1.
-- Le champ de recherche affiche « Rechercher » tant qu’il est vide, même au clavier. Ctrl+F place le curseur dans le champ.
-- Sur l’accueil, le fond du score se prolonge derrière les lignes d’état. Les chevrons laissent les contours des accès rapides visibles.
-- Les tests Windows du ZIP vérifient le tracé des pictogrammes à trois tailles, dans les deux thèmes.
+- Le nouvel écran de chargement affiche l’étape en cours, la progression et le temps écoulé. En mouvement réduit, il se ferme dès que la fenêtre principale est prête.
+- Le défilement prend en compte les petits mouvements de molette. Seule la page visible reçoit ces mouvements. Les animations d’attente utilisent une cadence plus basse.
+- Le guide BIOS se prépare à sa première ouverture. La lecture des clés de pilotes graphiques est partagée et les pages cachées attendent leur affichage pour ajuster leur taille.
 
 ## Aperçu
 
@@ -32,7 +31,7 @@ annulable en un clic avec **« Tout annuler »**.
   <img src="docs/performance.png" width="820" alt="Page Performance de LuKZyR Optimisation avec la barre latérale">
 </p>
 <p align="center">
-  <img src="docs/chargement.png" width="440" alt="Écran de chargement de LuKZyR Optimisation">
+  <img src="docs/chargement.png" width="540" alt="Écran de chargement de LuKZyR Optimisation">
 </p>
 
 ## Interface et outils
@@ -102,7 +101,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.8](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.8.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.9](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.9.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.
