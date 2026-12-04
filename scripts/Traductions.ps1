@@ -843,3 +843,8 @@ $EN["Aucun réglage sélectionné sur cette page. Voir les {0} réglage(s) de {1
 $EN["Réglages sélectionnés"] = "Selected settings"
 $EN["Affiche les réglages sélectionnés avant de les appliquer."] = "Review the selected settings before applying them."
 $EN["Lire les avertissements"] = "Read all warnings"
+
+$EN["Mise à jour disponible"] = "Update available"
+$EN["Téléchargement en cours"] = "Download in progress"
+$EN["ZIP téléchargé"] = "ZIP downloaded"
+$EN["En cours…"] = "In progress…"

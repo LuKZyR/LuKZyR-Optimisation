@@ -16,12 +16,10 @@ sélectionnées et signale les opérations irréversibles, comme la suppression 
 
 ## Notes de version
 
-### v0.2 bêta · build 6.11
+### v0.2 bêta · build 6.12
 
-- Le nettoyage utilise les dossiers Temp connus de Windows et du profil utilisateur. Une redirection de TEMP vers un dossier personnel est ignorée.
-- Aucun profil ne présélectionne la désactivation de l’intégrité de la mémoire. L’option reste accessible manuellement. La fiche Hibernation indique son effet sur le démarrage rapide.
-- Appliquer affiche les réglages sélectionnés avant validation sur toutes les pages. Une sélection limitée à d’autres pages demande confirmation.
-- L’aperçu distingue changements, réglages inchangés et états non vérifiés. La préférence GPU est distinguée de son activation effective. Le compteur dispose de son propre emplacement.
+- La carte de mise à jour affiche un cube blanc sur une pastille violette, la version sur une ligne dédiée et un bouton **Télécharger** pleine largeur.
+- La carte indique le téléchargement en cours, puis propose **Ouvrir** pour retrouver le ZIP. Elle se masque quand aucune mise à jour n’est disponible.
 
 ## Aperçu
 
@@ -102,7 +100,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.11](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.11.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.12](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.12.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.

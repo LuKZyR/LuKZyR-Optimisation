@@ -3,7 +3,7 @@
 =====================================================
 
 VERSION BÊTA
-  LuKZyR Optimisation v0.2 bêta (build 6.11). Pour signaler un problème : Journal >
+  LuKZyR Optimisation v0.2 bêta (build 6.12). Pour signaler un problème : Journal >
   « Exporter le journal », puis envoie le fichier avec une description du problème.
   Les numéros de version publics repartent de 0.1 (les anciennes « v5.x » étaient des
   versions de travail).
@@ -171,8 +171,8 @@ MISE À JOUR DE L'APPLI
   Fichier version.json (à la racine du dépôt, branche main) :
          {
            "version": "0.2 bêta",
-           "build": "6.11",
-           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.11.zip",
+           "build": "6.12",
+           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.12.zip",
            "notes": "Corrections et nouveautés",
            "sha256": ""
          }
@@ -240,14 +240,8 @@ CHANGER LE LOGO
        (.NET Framework 4, rien à installer). L'explorateur peut garder l'ancienne
        icône en cache quelques minutes.
 
-NOTES DE VERSION — v0.2 bêta (build 6.11)
-  - Le nettoyage utilise les dossiers Temp connus de Windows et du profil
-    utilisateur. Une redirection de TEMP vers un dossier personnel est ignorée.
-  - Aucun profil ne présélectionne la désactivation de l’intégrité de la mémoire.
-    L’option reste accessible manuellement. La fiche Hibernation indique son effet
-    sur le démarrage rapide.
-  - Appliquer affiche les réglages sélectionnés avant validation sur toutes les
-    pages. Une sélection limitée à d’autres pages demande confirmation.
-  - L’aperçu distingue changements, réglages inchangés et états non vérifiés. La
-    préférence GPU est distinguée de son activation effective. Le compteur dispose
-    de son propre emplacement.
+NOTES DE VERSION — v0.2 bêta (build 6.12)
+  - La carte de mise à jour affiche un cube blanc sur une pastille violette,
+    la version sur une ligne dédiée et un bouton Télécharger pleine largeur.
+  - La carte indique le téléchargement en cours, puis propose Ouvrir pour
+    retrouver le ZIP. Elle se masque quand aucune mise à jour n’est disponible.

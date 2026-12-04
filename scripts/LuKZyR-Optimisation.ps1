@@ -4,13 +4,13 @@ if ($VerifierInterface) {
   try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 }
 # =====================================================================
-#  LUKZYR OPTIMISATION v0.2 bêta (build 6.11) - Tableau de bord
+#  LUKZYR OPTIMISATION v0.2 bêta (build 6.12) - Tableau de bord
 #  Détecte le matériel, propose les pilotes officiels, nettoie et optimise
 #  -TestAuto : (tests uniquement) active tout et applique sans confirmation
 # =====================================================================
 $VersionApp = "0.2"          # version publique (comparée au version.json des mises à jour)
 $VersionBeta = $true
-$VersionInterne = "6.11"
+$VersionInterne = "6.12"
 # Mise à jour automatique : adresse d'un fichier version.json (voir LISEZ-MOI).
 # Vide = pas de serveur. Peut aussi être réglée dans C:\ProgramData\Lukzyr\config.json : { "urlMiseAJour": "https://..." }
 # v5.7 : le dépôt officiel (avant : adresse vide => « Aucun serveur de mise à jour configuré », rien n'était vérifié)
@@ -824,6 +824,7 @@ public static class LkIcons {
     {"globe", "c 12 12 10; l 2 12 22 12; e 12 12 4.2 10"},
     {"bug", "e 12 14.5 5 6.5; l 12 10 12 20.5; a 12 8.6 3.2 180 180; l 9.6 6.4 8 4; l 14.4 6.4 16 4; l 7.2 12.5 3.5 11; l 16.8 12.5 20.5 11; l 7 16.5 3.5 18; l 17 16.5 20.5 18"},
     {"play", "c 12 12 10; P 10 8.2 15.8 12 10 15.8"},
+    {"package", "P 12 2.4 20.8 7.3 20.8 16.8 12 21.8 3.2 16.8 3.2 7.3; p 3.2 7.3 12 12.2 20.8 7.3; l 12 12.2 12 21.8; l 7.6 9.8 16.4 4.9"},
     {"download", "l 12 3 12 15; p 7 10 12 15 17 10; p 3 15 3 19 5 21 19 21 21 19 21 15"},
     {"plug", "l 9 2 9 7; l 15 2 15 7; P 6 7 18 7 18 11 14.5 15.5 9.5 15.5 6 11; l 12 15.5 12 22"},
     {"shield", "b 12 22 12 22 20 18 20 12; l 20 12 20 5; l 20 5 12 2; l 12 2 4 5; l 4 5 4 12; b 4 12 4 18 12 22 12 22"},
@@ -2009,7 +2010,7 @@ function Afficher($nom, [switch]$Forcer) {
       $h1.Text = (T $info.Titre); $sub.Text = (T $info.Sous)
     }
     $barreBas.BringToFront()
-    $banniere.Visible = $script:banniereOn -and -not $accueil
+    Maj-CarteMiseAJour
     $sub.ForeColor = $cGris
     $departTitre = if ($anime -and -not $accueil) { [LkAnim]::Mix($cBlanc, $cAccentClair, 0.55) } else { $cBlanc }
     [LkAnim]::FadeFore($h1, $departTitre, $cBlanc, $(if ($anime -and -not $accueil) { 135 } else { 0 }))
@@ -5278,12 +5279,18 @@ function Telecharger-MiseAJour {
   }.ToString())
   Lancer-Arriere $blocT @($etatMaj.Url, $etatMaj.Fichier, $etatMaj.Sha256)
 }
-# Bandeau « nouvelle version » (en haut à droite)
-$banniere = New-Object LkCard; $banniere.Fill = $cNavActif; $banniere.Radius = S 12; $banniere.Location = Pt 636 14; $banniere.Size = Sz 332 56; $banniere.Visible = $false; $script:banniereOn = $false
-$lBan = Lbl $banniere "" 14 8 170 40 (Police 12 "Bold") $cBlanc $cNavActif
-$bBan = New-Object LkButton; $bBan.Text = (T "Télécharger"); $bBan.Font = Police 12 "Bold"; $bBan.Radius = S 10
-$bBan.Location = Pt 190 10; $bBan.Size = Sz 130 36; $bBan.Fill = $cAccent; $bBan.Fill2 = $cAccent2; $bBan.HoverFill = Hex "#7a40ee"
-$banniere.Controls.Add($bBan); $main.Controls.Add($banniere); $banniere.BringToFront()
+# Carte de mise à jour dans l’en-tête des sections, au-dessus des sous-onglets.
+$banniere = New-Object LkCard
+$banniere.Location = Pt 688 0; $banniere.Size = Sz 280 82
+$banniere.Fill = $cCarte; $banniere.Border = $cBord; $banniere.Radius = S 12
+$banniere.Visible = $false
+$main.Controls.Add($banniere)
+$iconeMaj = Icone $banniere "package" 12 7 34 34 22 ([Drawing.Color]::White) $cCarte -Puce (Hex "#7952ee")
+$iconeMaj.ShowChip = $true; $iconeMaj.ChipAlpha = 255; $iconeMaj.Radius = S 17; $iconeMaj.Stroke = 1.8
+$lBan = Lbl $banniere "" 56 5 212 20 (Police 14 "Bold") $cBlanc $cCarte
+$lVersionBan = Lbl $banniere "" 56 25 212 17 (Police 12) $cGris $cCarte
+$bBan = Bouton $banniere "Télécharger" 12 46 256 28 -Principal
+$bBan.Fill2 = Hex "#594bce"; $bBan.Fill = Hex "#7549df"; $bBan.Radius = S 8
 $bBan.Add_Click({ if ($etatMaj.Statut -eq "telecharge") { Start-Process explorer.exe "/select,`"$($etatMaj.Fichier)`"" } elseif ($etatMaj.Statut -eq "dispo") { Telecharger-MiseAJour } })
 $script:statutVu = ""
 # v5.7 : raisons d'échec de la mise à jour traduites morceau par morceau (elles viennent du fil d'arrière-plan)
@@ -5310,6 +5317,38 @@ $fragmentsMaj = @(
   'téléchargement'
 )
 function Trad-Raison($s) { $s = "$s"; if ($script:langue -ne "en") { return $s }; foreach ($k in $fragmentsMaj) { $s = $s.Replace($k, (T $k)) }; return $s }
+function Maj-CarteMiseAJour($etat = $etatMaj) {
+  if (-not $banniere) { return }
+  $st = $etat.Statut
+  # Le raccourci de l’accueil utilise aussi ce bouton, même quand la carte est masquée.
+  $offre = $st -in @("dispo", "telechargement", "telecharge")
+  $bBan.Enabled = $st -in @("dispo", "telecharge")
+  $visible = $offre -and $script:pageActive -ne "accueil"
+  $h1.Width = if ($visible) { $banniere.Left - $h1.Left - (S 14) } else { S 760 }
+  $sub.Width = if ($visible) { $banniere.Left - $sub.Left - (S 14) } else { S 871 }
+  $sub.Height = if ($visible) { S 32 } else { S 22 }
+  if ($offre) {
+    $lBan.Text = switch ($st) {
+      "dispo" { T "Mise à jour disponible" }
+      "telechargement" { T "Téléchargement en cours" }
+      "telecharge" { T "ZIP téléchargé" }
+    }
+    $version = ([string]$etat.Version).Trim() -replace '^v?(?=\d)', 'v'
+    $version = $version -replace '\bb[eê]ta\b', (T "bêta")
+    if ($etat.Build -and $version -notmatch '(?i)\bbuild\s') { $version += " · build $($etat.Build)" }
+    $lVersionBan.Text = $version
+    $tip.SetToolTip($lVersionBan, $version)
+    $bBan.Text = switch ($st) {
+      "dispo" { T "Télécharger" }
+      "telechargement" { T "En cours…" }
+      "telecharge" { T "Ouvrir" }
+    }
+    $bBan.AccessibleName = $bBan.Text
+    $bBan.AccessibleDescription = "$($lBan.Text) · $version"
+  }
+  if ($visible -and -not $banniere.Visible) { $banniere.BringToFront() }
+  $banniere.Visible = $visible
+}
 function Maj-AffichageMaj {
   $st = $etatMaj.Statut
   $txt = switch ($st) {
@@ -5327,14 +5366,10 @@ function Maj-AffichageMaj {
   # v5.7 : runspaces terminés libérés ; minuteur arrêté quand rien n'est en cours (avant : 1 tic par seconde, à vie)
   foreach ($j in @($script:travauxMaj)) { if ($j.H.IsCompleted) { try { $j.PS.Runspace.Close(); $j.PS.Dispose() } catch {}; [void]$script:travauxMaj.Remove($j) } }
   if ($st -notin @("verif", "telechargement") -and -not $script:travauxMaj.Count) { $tMaj.Stop() }
-  if ($st -in @("dispo", "telechargement", "telecharge")) {
-    $lBan.Text = $(switch ($st) { "dispo" { (T "Version") + " $($etatMaj.Version) " + (T "disponible") } "telechargement" { T "Téléchargement..." } default { T "Zip enregistré sur le Bureau" } })
-    $bBan.Text = $(if ($st -eq "telecharge") { T "Ouvrir" } else { T "Télécharger" }); $bBan.Enabled = ($st -ne "telechargement")
-    if (-not $script:banniereOn) { $script:banniereOn = $true; if ($script:pageActive -ne "accueil") { $banniere.Visible = $true; $banniere.BringToFront() } }
-  }
+  Maj-CarteMiseAJour
   if ($st -ne $script:statutVu) {
-    $script:statutVu = $st
-    if ($st -in @("dispo", "telechargement", "telecharge")) { try { Maj-Alertes } catch {} }
+    $ancienStatut = $script:statutVu; $script:statutVu = $st
+    if ($st -in @("dispo", "telechargement", "telecharge") -or $ancienStatut -in @("dispo", "telechargement", "telecharge")) { try { Maj-Alertes } catch {} }
     if ($st -eq "erreur") { Log "Mise à jour : vérification impossible ($($etatMaj.Erreur))." } elseif ($st -eq "telecharge") { Log "Mise à jour téléchargée : $($etatMaj.Fichier)"; Start-Process explorer.exe "/select,`"$($etatMaj.Fichier)`"" } elseif ($txt -and $st -ne "verif") { Log "Mise à jour : $txt" }
   }
 }
@@ -5676,6 +5711,7 @@ if ($VerifierInterface) {
       if (-not $pages["bios"].Panel.Visible -or $rtb.TextLength -le 0 -or $tStats.Enabled) { throw "La première consultation du guide BIOS a échoué." }
       Afficher-Groupe "performance"
       if (-not $pages["perf"].Panel.Visible) { throw "Performance inaccessible." }
+      & (Join-Path $racine "tests/Tester-CarteMaj.ps1")
       if ($script:lRedemarrageGPU.Text -cne (T "Redémarrage requis") -or -not $script:lRedemarrageGPU.Visible) { throw "Le statut de redémarrage GPU manque." }
       if ($swHiber.Parent.Tag.Titre -ne "Hibernation" -or -not $script:lEtatHibernation.Visible) { throw "L’état d’hibernation est absent." }
       Afficher "session"

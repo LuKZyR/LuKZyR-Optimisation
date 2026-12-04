@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.11",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/f3fe4904fc5144d75445739d9f8e19d82b902c1c/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.11.zip",
-  "notes": "Nettoyage limité aux dossiers Temp de Windows, intégrité de la mémoire sur choix manuel et aperçu des réglages corrigé sur toutes les pages.",
-  "sha256": "d00b22088027e865490561c7077695c5c33c9a06c8cac6531171df1016126e97"
+  "build": "6.12",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/887d0a1e12198ad01979328aef6c5ef99231c94b/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.12.zip",
+  "notes": "Nouvelle carte de mise à jour avec cube blanc sur fond violet, version sur une ligne dédiée et bouton Télécharger pleine largeur.",
+  "sha256": "d7cf413b377dec69fa6cc3a251b789d968be6652631ea89eb27c525f0c488dae"
 }
