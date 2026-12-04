@@ -16,11 +16,11 @@ annulable en un clic avec **« Tout annuler »**.
 
 ## Notes de version
 
-### v0.2 bêta · build 6.9
+### v0.2 bêta · build 6.10
 
-- Le nouvel écran de chargement affiche l’étape en cours, la progression et le temps écoulé. En mouvement réduit, il se ferme dès que la fenêtre principale est prête.
-- Le défilement prend en compte les petits mouvements de molette. Seule la page visible reçoit ces mouvements. Les animations d’attente utilisent une cadence plus basse.
-- Le guide BIOS se prépare à sa première ouverture. La lecture des clés de pilotes graphiques est partagée et les pages cachées attendent leur affichage pour ajuster leur taille.
+- Le logo occupe un panneau dédié dès l’ouverture du lanceur. Le même écran accompagne le passage à la détection du matériel et à la préparation de l’interface.
+- L’étape en cours est indiquée sur trois, avec une courte description. La partie remplie de la barre reprend les couleurs cyan et violet du logo.
+- Le temps écoulé apparaît après huit secondes. L’écran est disponible en clair et en sombre, en français et en anglais, y compris avec le chargement de secours.
 
 ## Aperçu
 
@@ -31,7 +31,7 @@ annulable en un clic avec **« Tout annuler »**.
   <img src="docs/performance.png" width="820" alt="Page Performance de LuKZyR Optimisation avec la barre latérale">
 </p>
 <p align="center">
-  <img src="docs/chargement.png" width="540" alt="Écran de chargement de LuKZyR Optimisation">
+  <img src="docs/chargement.png" width="600" alt="Écran de chargement de LuKZyR Optimisation">
 </p>
 
 ## Interface et outils
@@ -101,7 +101,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.9](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.9.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.10](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.10.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.

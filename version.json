@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.9",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/396712fe615c66cbbe7c506612a9ed73f10c6c64/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.9.zip",
-  "notes": "Nouvel écran de chargement, défilement plus précis et préparation du guide BIOS à sa première ouverture.",
-  "sha256": "4ea452b195c2ca5fc46e7f1973026d4622f345b19e753f4650244837d7b0ae02"
+  "build": "6.10",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/1f60c5254e04fb833d660153c33d104f1646c20b/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.10.zip",
+  "notes": "Nouvel écran de démarrage, repère de progression en trois phases et temps écoulé affiché après huit secondes.",
+  "sha256": "275e828a59bbb1f0a1a421ce44f41f734afc77ba5cb89c6bb6b02574076c1c6e"
 }
