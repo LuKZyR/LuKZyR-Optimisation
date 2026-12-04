@@ -1,171 +1,362 @@
+﻿# =====================================================================
+#  LUKZYR OPTIMISATION v0.2 bêta - Écran de chargement
+#  L'écran C# (scripts\LkChargement.dll) tourne sur un fil STA indépendant.
+#  Si la DLL manque, un écran WinForms PowerShell prend le relais dans un runspace STA.
+#  Le lanceur reçoit séparément le premier rendu et l'ouverture de la fenêtre principale.
 # =====================================================================
-#  LUKZYR OPTIMISATION v0.1 bêta (version interne 5.3) - Écran de chargement
-#  v5.3 : l'écran est en C# compilé (scripts\LkChargement.dll, source dans assets\source-lanceur) :
-#  aucun code PowerShell ne tourne sur son fil, et il a plusieurs chemins de fermeture (voir le .cs).
-#  Si la DLL manque, on retombe sur l'ancien écran PowerShell, avec les mêmes filets de sécurité.
-#  Affiché TOUT DE SUITE au lancement, pendant la détection du matériel.
-#  La fenêtre vit dans son propre fil (runspace STA) : son animation ne se fige
-#  jamais, même quand le script principal est occupé (compilation, WMI...).
-#  Le script principal donne l'étape et le pourcentage via $chg (table partagée).
-# =====================================================================
-$chg = [hashtable]::Synchronized(@{ Hwnd = [IntPtr]::Zero; Pct = 0.0; Max = 18.0; Etape = ""; Fin = $false; Ferme = $false; Pret = $false; Clair = $false; Version = ""; Logo = ""; Ico = ""; Visible = $false })
+$chg = [hashtable]::Synchronized(@{ Hwnd = [IntPtr]::Zero; Pct = 0.0; Etape = ""; Fin = $false; Ferme = $false; Pret = $false; Clair = $false; Version = ""; Logo = ""; Ico = ""; Racine = ""; Visible = $false; Reduit = $false; Anglais = $false; Natif = $null; ErreurSecours = ""; Relai = ""; Principal = "" })
+
+function Initialiser-IdentiteAppli($racine) {
+  try {
+    if (-not ("LkIdentiteAppli" -as [type])) {
+      Add-Type -Path (Join-Path $racine "assets\source-lanceur\LkIdentiteAppli.cs") -ErrorAction Stop
+    }
+    [LkIdentiteAppli]::EnregistrerProcessus()
+  } catch {}
+}
 
 # DPI : déclaré avant la 1re fenêtre (sans compilation C#, donc instantané)
 function Activer-DpiChargement {
   try {
-    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName "LkDpi"), [Reflection.Emit.AssemblyBuilderAccess]::Run)
-    $tb = $ab.DefineDynamicModule("LkDpi").DefineType("LkDpiNatif", "Public, Class")
-    [void]$tb.DefinePInvokeMethod("SetProcessDPIAware", "user32.dll", [Reflection.MethodAttributes]"Public, Static, PinvokeImpl", [Reflection.CallingConventions]::Standard, [bool], [Type[]]@(), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Auto)
-    $ty = $tb.CreateType(); [void]$ty::SetProcessDPIAware()
+    $natif = 'LkDpiNatif' -as [type]
+    if (-not $natif) {
+      $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new("LkDpi"), [Reflection.Emit.AssemblyBuilderAccess]::Run)
+      $tb = $ab.DefineDynamicModule("LkDpi").DefineType("LkDpiNatif", "Public, Class")
+      $attributs = [Reflection.MethodAttributes]"Public, Static, PinvokeImpl"
+      $appel = [Reflection.CallingConventions]::Standard
+      $natifWin = [Runtime.InteropServices.CallingConvention]::Winapi
+      $unicode = [Runtime.InteropServices.CharSet]::Unicode
+      $entierRef = [int].MakeByRefType()
+      [void]$tb.DefinePInvokeMethod("SetProcessDPIAware", "user32.dll", $attributs, $appel, [bool], [Type[]]@(), $natifWin, $unicode)
+      [void]$tb.DefinePInvokeMethod("SystemParametersInfoW", "user32.dll", $attributs, $appel, [bool], [Type[]]@([int], [int], $entierRef, [int]), $natifWin, $unicode)
+      [void]$tb.DefinePInvokeMethod("DwmSetWindowAttribute", "dwmapi.dll", $attributs, $appel, [int], [Type[]]@([IntPtr], [int], $entierRef, [int]), $natifWin, $unicode)
+      $natif = $tb.CreateType()
+    }
+    $chg.Natif = $natif
+    [void]$natif::SetProcessDPIAware()
+    $vt = 1
+    if ($natif::SystemParametersInfoW(0x1042, 0, [ref]$vt, 0) -and $vt -eq 0) { $chg.Reduit = $true }
   } catch {}
 }
 
 $codeChargement = {
-  $ErrorActionPreference = "SilentlyContinue"
-  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-  $g0 = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero); $s = [math]::Max(1.0, $g0.DpiX / 96.0); $g0.Dispose()
-  # (pas de fonction "H" : c'est un alias de Get-History, prioritaire sur les fonctions)
-  function S($v) { [float]($v * $s) }
-  function Hex($h) { [Drawing.ColorTranslator]::FromHtml($h) }
-  if ($chg.Clair) { $cFond = Hex "#f6f6fa"; $cBord = Hex "#dcdce8"; $cTexte = Hex "#1a1a24"; $cGris = Hex "#55556e"; $cAcc = Hex "#7c4dff"; $cPiste = Hex "#e3e3ec" }
-  else { $cFond = Hex "#0f0f15"; $cBord = Hex "#26263a"; $cTexte = Hex "#f2f2f7"; $cGris = Hex "#8a8aa3"; $cAcc = Hex "#a78bfa"; $cPiste = Hex "#24242e" }
-  $cViolet = Hex "#8c52ff"
-  $f = New-Object Windows.Forms.Form
-  $f.Text = "LuKZyR Optimisation - preparation"; $f.FormBorderStyle = "None"; $f.StartPosition = "CenterScreen"
-  $f.ClientSize = New-Object Drawing.Size([int](S 440), [int](S 270)); $f.BackColor = $cFond; $f.ShowInTaskbar = $true
-  $f.GetType().GetProperty("DoubleBuffered", [Reflection.BindingFlags]"NonPublic,Instance").SetValue($f, $true, $null)
-  try { if ($chg.Ico -and (Test-Path $chg.Ico)) { $f.Icon = New-Object Drawing.Icon($chg.Ico) } } catch {}
-  $logo = $null
-  try { if ($chg.Logo -and (Test-Path $chg.Logo)) { $logo = [Drawing.Image]::FromFile($chg.Logo) } elseif ($f.Icon) { $logo = (New-Object Drawing.Icon($chg.Ico, 64, 64)).ToBitmap() } } catch {}
-  $polT = New-Object Drawing.Font("Segoe UI", (S 24), [Drawing.FontStyle]::Bold, [Drawing.GraphicsUnit]::Pixel)
-  $polS = New-Object Drawing.Font("Segoe UI", (S 12.5), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
-  $polE = New-Object Drawing.Font("Segoe UI", (S 12.5), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
-  $polP = New-Object Drawing.Font("Segoe UI", (S 12.5), [Drawing.FontStyle]::Bold, [Drawing.GraphicsUnit]::Pixel)
-  $polV = New-Object Drawing.Font("Segoe UI", (S 10.5), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
-  $st = @{ FinT = -1.0; Peint = $false; Aff = 0.0; Ang = 0.0; Sw = [Diagnostics.Stopwatch]::StartNew(); Der = 0.0; PctVu = -1.0; Depuis = 0.0; Fondu = $false }
-  function Arrondi($x, $y, $w, $h, $r) {
-    $p = New-Object Drawing.Drawing2D.GraphicsPath; $d = [math]::Min($r * 2, [math]::Min($w, $h))
-    if ($d -lt 1) { $p.AddRectangle((New-Object Drawing.RectangleF($x, $y, $w, $h))); return $p }
-    $p.AddArc($x, $y, $d, $d, 180, 90); $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
-    $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90); $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90); $p.CloseFigure(); return $p
+  $ErrorActionPreference = 'Stop'
+  if ($chg.Ferme -or $chg.Pret) { return }
+  $ressources = [Collections.Generic.List[IDisposable]]::new()
+  try {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    if (-not [Windows.Forms.SystemInformation]::IsMenuAnimationEnabled) { $chg.Reduit = $true }
+    $horloge = [Diagnostics.Stopwatch]::StartNew()
+    $debutLanceur = 0L
+    $age = 0.0
+    if ([long]::TryParse($env:LK_SPLASH_DEBUT, [ref]$debutLanceur)) {
+      $delai = ([Diagnostics.Stopwatch]::GetTimestamp() - [double]$debutLanceur) / [Diagnostics.Stopwatch]::Frequency
+      if ($delai -ge 0 -and $delai -le 600) { $age = [math]::Max(0.0, $delai - $horloge.Elapsed.TotalSeconds) }
+    }
+
+    $ecran = [Windows.Forms.Screen]::PrimaryScreen
+    $origine = $null
+    if ($env:LK_SPLASH_POSITION -match '^(-?\d+),(-?\d+)$') {
+      $x = 0; $y = 0
+      if ([int]::TryParse($Matches[1], [ref]$x) -and [int]::TryParse($Matches[2], [ref]$y)) {
+        $point = [Drawing.Point]::new($x, $y)
+        foreach ($moniteur in [Windows.Forms.Screen]::AllScreens) {
+          if ($moniteur.WorkingArea.Contains($point)) { $ecran = $moniteur; $origine = $point; break }
+        }
+      }
+    }
+    $gDpi = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+    try { $s = [math]::Max(1.0, $gDpi.DpiX / 96.0) } finally { $gDpi.Dispose() }
+    if ($ecran) { $s = [math]::Min($s, [math]::Min($ecran.WorkingArea.Width / 632.0, $ecran.WorkingArea.Height / 272.0)) }
+    function S($v) { [int][math]::Round($v * $s) }
+    function Zone($x, $y, $w, $h) { [Drawing.Rectangle]::FromLTRB((S $x), (S $y), (S ($x + $w)), (S ($y + $h))) }
+    function Couleur($sombre, $clair) { [Drawing.ColorTranslator]::FromHtml($(if ($chg.Clair) { $clair } else { $sombre })) }
+    function Police($taille, $style) {
+      $police = [Drawing.Font]::new('Segoe UI', [float]($taille * $s), [Drawing.FontStyle]$style, [Drawing.GraphicsUnit]::Pixel)
+      $ressources.Add($police)
+      return $police
+    }
+    function Rail-Arrondi([Drawing.RectangleF]$rectangle) {
+      $p = [Drawing.Drawing2D.GraphicsPath]::new()
+      $d = [math]::Min($rectangle.Height, $rectangle.Width)
+      if ($d -lt 1) { $p.AddRectangle($rectangle); return $p }
+      $p.AddArc($rectangle.Left, $rectangle.Top, $d, $d, 180, 90)
+      $p.AddArc($rectangle.Right - $d, $rectangle.Top, $d, $d, 270, 90)
+      $p.AddArc($rectangle.Right - $d, $rectangle.Bottom - $d, $d, $d, 0, 90)
+      $p.AddArc($rectangle.Left, $rectangle.Bottom - $d, $d, $d, 90, 90)
+      $p.CloseFigure()
+      return $p
+    }
+
+    $fond = Couleur '#141723' '#f5f7fc'
+    $bord = Couleur '#303851' '#d8deeb'
+    $texte = Couleur '#f2f4ff' '#171c30'
+    $secondaire = Couleur '#aab3ca' '#475371'
+    $accent = Couleur '#a9e5ff' '#493294'
+    $piste = Couleur '#343c54' '#e0e4f0'
+    $debutRail = Couleur '#45bdf0' '#286dc8'
+    $finRail = Couleur '#a485ff' '#704adc'
+    $attente = Couleur '#ffd286' '#8b4b06'
+    $titre = Police 16 'Bold'; $petite = Police 13 'Regular'
+    $repere = Police 11 'Bold'; $phase = Police 22 'Bold'
+    if ($chg.Anglais) {
+      $reperes = @('STEP 1 OF 3 · STARTUP', 'STEP 2 OF 3 · HARDWARE', 'STEP 3 OF 3 · INTERFACE')
+      $aides = @('Loading PowerShell components.', "Reading your PC’s hardware.", 'Preparing the dashboard.')
+    } else {
+      $reperes = @('ÉTAPE 1 SUR 3 · DÉMARRAGE', 'ÉTAPE 2 SUR 3 · MATÉRIEL', 'ÉTAPE 3 SUR 3 · INTERFACE')
+      $aides = @('Chargement des composants PowerShell.', 'Lecture des composants de votre PC.', 'Mise en place du tableau de bord.')
+    }
+    function Phase-Cible($cible) { if ($cible -ge 70) { return 2 }; if ($cible -ge 20) { return 1 }; return 0 }
+    $baseTexte = [Windows.Forms.TextFormatFlags]'VerticalCenter,SingleLine,NoPrefix,NoPadding,PreserveGraphicsClipping,EndEllipsis'
+    $droite = $baseTexte -bor [Windows.Forms.TextFormatFlags]::Right
+    $centre = $baseTexte -bor [Windows.Forms.TextFormatFlags]::HorizontalCenter
+
+    $f = [Windows.Forms.Form]::new(); $ressources.Add($f)
+    $f.Text = 'LuKZyR Optimisation'; $f.FormBorderStyle = 'None'; $f.StartPosition = 'CenterScreen'
+    $f.AutoScaleMode = 'None'; $f.ClientSize = [Drawing.Size]::new((S 600), (S 240))
+    if ($null -ne $origine -and $ecran.WorkingArea.Contains([Drawing.Rectangle]::new($origine, $f.Size))) {
+      $f.StartPosition = 'Manual'; $f.Location = $origine
+    }
+    $f.BackColor = $fond
+    $f.AccessibleName = if ($chg.Anglais) { 'LuKZyR startup' } else { 'Démarrage de LuKZyR' }
+    $f.GetType().GetProperty('DoubleBuffered', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($f, $true, $null)
+    $f.Add_HandleCreated({
+      if ('LkIdentiteAppli' -as [type]) { [LkIdentiteAppli]::EnregistrerFenetre($this.Handle, $chg.Racine) }
+      if ($chg.Natif) {
+        try { $natif = $chg.Natif; $coins = 2; [void]$natif::DwmSetWindowAttribute($this.Handle, 33, [ref]$coins, 4) } catch {}
+      }
+    })
+    $icone = $null
+    try {
+      if ([IO.File]::Exists($chg.Ico)) { $icone = [Drawing.Icon]::new($chg.Ico) }
+      else { $icone = [Drawing.Icon]::ExtractAssociatedIcon((Join-Path $chg.Racine 'LuKZyR Optimisation.exe')) }
+      if ($icone) { $f.Icon = $icone; $ressources.Add($icone) }
+    } catch {}
+
+    $zMarque = Zone 0 0 128 240; $zLogo = Zone 28 78 72 72
+    $zTemps = Zone 398 22 178 24; $zRepere = Zone 152 69 424 21
+    $zPhase = Zone 152 94 347 34; $zPct = Zone 498 94 78 34
+    $zAide = Zone 152 133 424 27; $zRail = Zone 152 179 424 7
+    $zRetard = Zone 152 196 424 24
+    $zActivite = Zone 152 69 424 118
+    $decor = [Drawing.Bitmap]::new($f.ClientSize.Width, $f.ClientSize.Height); $ressources.Add($decor)
+    $g = [Drawing.Graphics]::FromImage($decor)
+    try {
+      $g.Clear($fond); $g.SmoothingMode = 'AntiAlias'; $g.InterpolationMode = 'HighQualityBicubic'
+      $fondMarque = [Drawing.Drawing2D.LinearGradientBrush]::new($zMarque, (Couleur '#181d36' '#edf5ff'), (Couleur '#30254c' '#e3dbfa'), [float]45)
+      try { $g.FillRectangle($fondMarque, $zMarque) } finally { $fondMarque.Dispose() }
+      $diagonale = [Drawing.Pen]::new((Couleur '#394262' '#d0cdea'))
+      try {
+        $g.DrawLine($diagonale, 0, (S 58), (S 58), 0)
+        $g.DrawLine($diagonale, (S 58), (S 240), (S 128), (S 170))
+      } finally { $diagonale.Dispose() }
+      $pen = [Drawing.Pen]::new($bord)
+      try {
+        $g.DrawLine($pen, $zMarque.Right, 0, $zMarque.Right, $decor.Height)
+        $g.DrawRectangle($pen, 0, 0, $decor.Width - 1, $decor.Height - 1)
+      } finally { $pen.Dispose() }
+      $logo = $null
+      try {
+        try { $logo = [Drawing.Image]::FromFile($chg.Logo) } catch { if ($icone) { $logo = $icone.ToBitmap() } }
+        if ($logo) { $g.DrawImage($logo, $zLogo) }
+        else { [Windows.Forms.TextRenderer]::DrawText($g, 'L', $titre, $zLogo, $accent, $centre) }
+      } finally { if ($logo) { $logo.Dispose() } }
+      [Windows.Forms.TextRenderer]::DrawText($g, 'LuKZyR Optimisation', $titre, (Zone 152 21 250 27), $texte, $baseTexte)
+      [Windows.Forms.TextRenderer]::DrawText($g, [string]$chg.Version, $petite, (Zone 6 201 116 22), $secondaire, $centre)
+      $chemin = Rail-Arrondi $zRail; $brosse = [Drawing.SolidBrush]::new($piste)
+      try { $g.FillPath($brosse, $chemin) } finally { $brosse.Dispose(); $chemin.Dispose() }
+    } finally { $g.Dispose() }
+    $degrade = [Drawing.Drawing2D.LinearGradientBrush]::new([Drawing.PointF]::new(0, 0), [Drawing.PointF]::new(100, 0), $debutRail, $finRail)
+    $degrade.WrapMode = [Drawing.Drawing2D.WrapMode]::TileFlipX
+    $ressources.Add($degrade)
+    $maintenant = $horloge.Elapsed.TotalSeconds
+    $st = @{
+      Relai = $false; Aff = [double]$chg.Pct; Cible = [double]$chg.Pct; Etape = [string]$chg.Etape
+      Phase = Phase-Cible $chg.Pct; Dernier = $maintenant; Changement = $maintenant; Fin = -1.0; Longue = $false; Secondes = [int][math]::Floor($age + $maintenant)
+    }
+    $f.AccessibleDescription = $st.Etape
+    $tm = [Windows.Forms.Timer]::new(); $ressources.Add($tm); $tm.Interval = 120
+    $f.Add_Paint({
+      param($fenetre, $peinture)
+      try {
+        $graph = $peinture.Graphics
+        $clip = $peinture.ClipRectangle
+        $graph.DrawImage($decor, $clip, $clip, [Drawing.GraphicsUnit]::Pixel)
+        if ($clip.IntersectsWith($zActivite)) {
+          $libelle = $st.Etape.TrimEnd([char[]]'.…')
+          [Windows.Forms.TextRenderer]::DrawText($graph, $reperes[$st.Phase], $repere, $zRepere, $accent, $baseTexte)
+          [Windows.Forms.TextRenderer]::DrawText($graph, $libelle, $phase, $zPhase, $texte, $baseTexte)
+          [Windows.Forms.TextRenderer]::DrawText($graph, $aides[$st.Phase], $petite, $zAide, $secondaire, $baseTexte)
+          [Windows.Forms.TextRenderer]::DrawText($graph, ("{0} %" -f [int][math]::Floor($st.Aff)), $phase, $zPct, $accent, $droite)
+          $largeur = [float]($zRail.Width * $st.Aff / 100)
+          if ($largeur -ge 1) {
+            $graph.SmoothingMode = 'AntiAlias'
+            $degrade.ResetTransform()
+            $degrade.ScaleTransform([float]($largeur / 100), [float]1)
+            $degrade.TranslateTransform([float]$zRail.X, [float]$zRail.Y, [Drawing.Drawing2D.MatrixOrder]::Append)
+            $contour = Rail-Arrondi ([Drawing.RectangleF]::new($zRail.X, $zRail.Y, $largeur, $zRail.Height))
+            try { $graph.FillPath($degrade, $contour) } finally { $contour.Dispose() }
+          }
+        }
+        if ($st.Secondes -ge 8 -and $clip.IntersectsWith($zTemps)) {
+          $temps = $st.Secondes
+          $duree = if ($temps -lt 60) { "$temps s" } else { '{0} min {1:00} s' -f [math]::Floor($temps / 60), ($temps % 60) }
+          $libelle = if ($chg.Anglais) { "Elapsed · $duree" } else { "Temps écoulé · $duree" }
+          [Windows.Forms.TextRenderer]::DrawText($graph, $libelle, $petite, $zTemps, $secondaire, $droite)
+        }
+        if ($st.Longue -and $clip.IntersectsWith($zRetard)) {
+          $message = if ($chg.Anglais) { 'This step is taking longer…' } else { 'Cette étape prend du temps…' }
+          [Windows.Forms.TextRenderer]::DrawText($graph, $message, $petite, $zRetard, $attente, $baseTexte)
+        }
+        if (-not $st.Relai -and $fenetre.Visible -and -not $chg.Ferme -and -not $chg.Pret) {
+          $chg.Hwnd = $fenetre.Handle; $chg.Visible = $true; $st.Relai = $true
+          if ($chg.Relai) {
+            $evt = $null
+            try { $evt = [Threading.EventWaitHandle]::OpenExisting($chg.Relai); [void]$evt.Set() }
+            catch [Threading.WaitHandleCannotBeOpenedException] {}
+            finally { if ($evt) { $evt.Dispose() } }
+          }
+        }
+      } catch { $chg.ErreurSecours = $_.Exception.Message; $tm.Stop(); $f.Close() }
+    })
+    $tm.Add_Tick({
+      try {
+        $t = $horloge.Elapsed.TotalSeconds
+        if ($chg.Ferme -or $t -ge 600) { $tm.Stop(); $f.Close(); return }
+        $pret = $chg.Pret
+        if ($pret -and $chg.Reduit) { $tm.Stop(); $f.Close(); return }
+        $etape = [string]$chg.Etape
+        $cible = if ($pret) { 100.0 } else { [math]::Min(99.0, [math]::Max($st.Cible, [double]$chg.Pct)) }
+        $dt = [math]::Max(0.0, $t - $st.Dernier); $st.Dernier = $t
+        $nouvelle = $cible
+        if (-not $pret -and -not $chg.Reduit -and $cible -gt $st.Aff) {
+          $nouvelle = $cible - ($cible - $st.Aff) * [math]::Exp(-15 * $dt)
+          if ($cible - $nouvelle -lt 0.15) { $nouvelle = $cible }
+        }
+        if ($cible -ne $st.Cible -or $etape -ne $st.Etape) { $st.Changement = $t }
+        $tracer = [math]::Floor($nouvelle) -ne [math]::Floor($st.Aff) -or [math]::Round($nouvelle * $zRail.Width / 100) -ne [math]::Round($st.Aff * $zRail.Width / 100)
+        $st.Aff = $nouvelle
+        $phaseCible = Phase-Cible $cible
+        if ($tracer -or $etape -ne $st.Etape -or $phaseCible -ne $st.Phase) {
+          $st.Phase = $phaseCible
+          if ($etape -ne $st.Etape) { $f.AccessibleDescription = $etape }
+          $st.Etape = $etape; $f.Invalidate($zActivite)
+        }
+        $st.Cible = $cible
+        $secondes = [int][math]::Floor($age + $t); $longue = (-not $pret -and ($t - $st.Changement) -ge 12)
+        if ($secondes -ne $st.Secondes) {
+          $st.Secondes = $secondes
+          if ($secondes -ge 8) { $f.Invalidate($zTemps) }
+        }
+        if ($longue -ne $st.Longue) { $st.Longue = $longue; $f.Invalidate($zRetard) }
+        if ($pret) {
+          if ($st.Fin -lt 0) { $st.Fin = $t }
+          $reste = [math]::Max(0.0, 1.0 - ($t - $st.Fin) / 0.12)
+          if ($reste -le 0.02) { $tm.Stop(); $f.Close(); return }
+          $f.Opacity = $reste * $reste * (3.0 - 2.0 * $reste)
+        }
+        $intervalle = if ($pret -or $st.Aff -lt $cible) { 32 } else { 120 }
+        if ($tm.Interval -ne $intervalle) { $tm.Interval = $intervalle }
+      } catch { $chg.ErreurSecours = $_.Exception.Message; $tm.Stop(); $f.Close() }
+    })
+    $f.Add_Shown({
+      if ($chg.Ferme -or $chg.Pret) { $f.Close(); return }
+      $tm.Start(); $f.Refresh()
+    })
+    if (-not $chg.Ferme -and -not $chg.Pret) { [Windows.Forms.Application]::Run($f) }
+  } catch { $chg.ErreurSecours = $_.Exception.Message }
+  finally {
+    $chg.Visible = $false; $chg.Hwnd = [IntPtr]::Zero
+    for ($i = $ressources.Count - 1; $i -ge 0; $i--) { $ressources[$i].Dispose() }
   }
-  $f.Add_Paint({
-    $g = $_.Graphics; $g.SmoothingMode = "AntiAlias"; $g.InterpolationMode = "HighQualityBicubic"; $g.PixelOffsetMode = "HighQuality"
-    $W = $f.ClientSize.Width; $Hh = $f.ClientSize.Height; $t = $st.Sw.Elapsed.TotalSeconds
-    $pen = New-Object Drawing.Pen($cBord, [float][math]::Max(1, (S 1))); $g.DrawRectangle($pen, 0, 0, $W - 1, $Hh - 1); $pen.Dispose()
-    # halo violet qui respire derrière le logo
-    $cx = $W / 2; $cy = S 76; $pu = 0.5 + 0.5 * [math]::Sin($t * 2.4)
-    for ($i = 5; $i -ge 0; $i--) {
-      $r = (S (30 + $i * 7)) * (1 + 0.05 * $pu); $a = [int]([math]::Max(0, (26 - $i * 4)) * (0.55 + 0.45 * $pu))
-      $b = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb($a, $cViolet)); $g.FillEllipse($b, [float]($cx - $r), [float]($cy - $r), [float](2 * $r), [float](2 * $r)); $b.Dispose()
-    }
-    if ($logo) { $g.DrawImage($logo, [float]($cx - (S 28)), [float]($cy - (S 28)), [float](S 56), [float](S 56)) }
-    $fl = [Windows.Forms.TextFormatFlags]"HorizontalCenter, VerticalCenter, SingleLine, NoPrefix"
-    [Windows.Forms.TextRenderer]::DrawText($g, "LuKZyR", $polT, (New-Object Drawing.Rectangle(0, [int](S 112), $W, [int](S 34))), $cAcc, $fl)
-    [Windows.Forms.TextRenderer]::DrawText($g, "Optimisation", $polS, (New-Object Drawing.Rectangle(0, [int](S 144), $W, [int](S 20))), $cGris, $fl)
-    # étape en cours : petit cercle qui tourne + texte + pourcentage
-    $xb = S 64; $wb = $W - 2 * $xb; $ye = S 188
-    $pen = New-Object Drawing.Pen([Drawing.Color]::FromArgb(60, $cAcc), [float](S 2)); $g.DrawEllipse($pen, $xb, $ye, (S 13), (S 13)); $pen.Dispose()
-    $pen = New-Object Drawing.Pen($cAcc, [float](S 2)); $pen.StartCap = "Round"; $pen.EndCap = "Round"
-    $g.DrawArc($pen, $xb, $ye, (S 13), (S 13), [float]$st.Ang, 100); $pen.Dispose()
-    $fe = [Windows.Forms.TextFormatFlags]"Left, VerticalCenter, SingleLine, EndEllipsis, NoPrefix"
-    [Windows.Forms.TextRenderer]::DrawText($g, [string]$chg.Etape, $polE, (New-Object Drawing.Rectangle([int]($xb + (S 22)), [int]($ye - (S 4)), [int]($wb - (S 70)), [int](S 22))), $cTexte, $fe)
-    $fp = [Windows.Forms.TextFormatFlags]"Right, VerticalCenter, SingleLine, NoPrefix"
-    [Windows.Forms.TextRenderer]::DrawText($g, ("{0} %" -f [int][math]::Floor($st.Aff)), $polP, (New-Object Drawing.Rectangle([int]($xb + $wb - (S 60)), [int]($ye - (S 4)), [int](S 60), [int](S 22))), $cAcc, $fp)
-    # barre de progression arrondie + reflet qui glisse
-    $yb = S 216; $hb = S 6
-    $p = Arrondi $xb $yb $wb $hb ($hb / 2); $b = New-Object Drawing.SolidBrush($cPiste); $g.FillPath($b, $p); $b.Dispose(); $p.Dispose()
-    $wf = [float]($wb * [math]::Min(100, $st.Aff) / 100)
-    if ($wf -ge 1) {
-      $p = Arrondi $xb $yb ([math]::Max($wf, $hb)) $hb ($hb / 2)
-      $lg = New-Object Drawing.Drawing2D.LinearGradientBrush((New-Object Drawing.PointF($xb, 0)), (New-Object Drawing.PointF(($xb + $wb), 0)), (Hex "#12e0ff"), $cViolet)
-      $g.FillPath($lg, $p); $lg.Dispose()
-      $xr = $xb + (($t * 0.6) % 1.4 - 0.2) * $wb; $wr = S 60
-      $g.SetClip($p)
-      $rb = New-Object Drawing.Drawing2D.LinearGradientBrush((New-Object Drawing.PointF(($xr - $wr), 0)), (New-Object Drawing.PointF(($xr + $wr), 0)), [Drawing.Color]::FromArgb(0, 255, 255, 255), [Drawing.Color]::FromArgb(0, 255, 255, 255))
-      $bl = New-Object Drawing.Drawing2D.ColorBlend(3); $bl.Colors = @([Drawing.Color]::FromArgb(0, 255, 255, 255), [Drawing.Color]::FromArgb(110, 255, 255, 255), [Drawing.Color]::FromArgb(0, 255, 255, 255)); $bl.Positions = @([float]0, [float]0.5, [float]1)
-      $rb.InterpolationColors = $bl; $g.FillRectangle($rb, [float]($xr - $wr), $yb, [float](2 * $wr), $hb); $rb.Dispose(); $g.ResetClip(); $p.Dispose()
-    }
-    [Windows.Forms.TextRenderer]::DrawText($g, [string]$chg.Version, $polV, (New-Object Drawing.Rectangle(0, [int](S 238), $W, [int](S 20))), $cGris, $fl)
-    $st.Peint = $true
-  })
-  $tm = New-Object Windows.Forms.Timer; $tm.Interval = 30
-  $tm.Add_Tick({
-    $t = $st.Sw.Elapsed.TotalSeconds; $dt = [math]::Min(0.2, $t - $st.Der); $st.Der = $t
-    $st.Ang = ($st.Ang + 330 * $dt) % 360
-    # le titre « chargement » n'apparaît qu'une fois l'écran dessiné : le lanceur .exe passe alors la main sans trou
-    if ($st.Peint -and $f.Text -ne "LuKZyR Optimisation - chargement") { $f.Text = "LuKZyR Optimisation - chargement" }
-    $p0 = [double]$chg.Pct; $p1 = [double]$chg.Max
-    if ($p0 -ne $st.PctVu) { $st.PctVu = $p0; $st.Depuis = $t }
-    # pendant une étape, on avance doucement vers la fin de l'étape (sans jamais l'atteindre avant qu'elle soit finie)
-    $cible = if ($chg.Fin) { 100 } else { $p0 + ($p1 - $p0) * 0.92 * (1 - [math]::Exp(-($t - $st.Depuis) / 3.0)) }
-    if ($cible -gt $st.Aff) { $st.Aff += ($cible - $st.Aff) * [math]::Min(1.0, $dt * 7) }
-    if ($chg.Ferme -or $t -gt 600) { $tm.Stop(); $f.Close(); return }
-    if ($chg.Fin) { if ($st.FinT -lt 0) { $st.FinT = $t }; if ($t - $st.FinT -gt 4) { $tm.Stop(); $f.Close(); return } }
-    if ($chg.Fin -and $st.Aff -gt 99) { $st.Aff = 100; if ($chg.Pret -or ($st.FinT -ge 0 -and $t - $st.FinT -gt 2.5)) { $st.Fondu = $true } }
-    if ($st.Fondu) { $o = $f.Opacity - $dt * 4.5; if ($o -le 0.03) { $tm.Stop(); $f.Close(); return }; $f.Opacity = $o }
-    $f.Invalidate()
-  })
-  $f.Add_Shown({ $chg.Visible = $true; $chg.Hwnd = $f.Handle; $tm.Start() })
-  [Windows.Forms.Application]::Run($f)
-  $tm.Dispose(); if ($logo) { $logo.Dispose() }
 }
 
 $script:modeChargement = ""
+$script:attenteChargement = $null
+function Demarrer-SecoursChargement {
+  $rs = $null; $ps = $null
+  try {
+    Initialiser-IdentiteAppli $chg.Racine
+    Activer-DpiChargement
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = "STA"; $rs.ThreadOptions = "UseNewThread"; $rs.Open()
+    $rs.SessionStateProxy.SetVariable("chg", $chg)
+    $ps = [powershell]::Create(); $ps.Runspace = $rs; [void]$ps.AddScript($codeChargement)
+    $script:chgH = $ps.BeginInvoke(); $script:chgPs = $ps; $script:modeChargement = "ps"
+  } catch {
+    $chg.ErreurSecours = $_.Exception.Message; $script:modeChargement = ""
+    if ($ps) { $ps.Dispose() }
+    if ($rs) { $rs.Dispose() }
+  }
+}
 function Demarrer-Chargement($racine, $version, $beta = $false) {
+  $chg.Racine = $racine
   try {
     $pr = Get-ItemProperty -Path "HKCU:\Software\Lukzyr" -ErrorAction SilentlyContinue
+    $chg.Reduit = ("$($pr.Animations)" -eq "0" -or "$($pr.AnimationsReduites)" -eq "1")
+    if ($env:LK_SPLASH_READY -match '^[0-9a-f]{32}$') {
+      $chg.Relai = "Local\LuKZyR-Chargement-$env:LK_SPLASH_READY"
+      $chg.Principal = "Local\LuKZyR-Pret-$env:LK_SPLASH_READY"
+    }
     $chg.Clair = ("$($pr.Theme)" -eq "clair")
     $en = if ("$($pr.Langue)" -in @("fr", "en")) { "$($pr.Langue)" -eq "en" } else { (Get-UICulture).TwoLetterISOLanguageName -ne "fr" }
-    $chg.Etape = if ($en) { "Loading the interface..." } else { "Chargement de l'interface..." }
-    $chg.Version = "v$version" + $(if ($beta) { if ($en) { " beta" } else { " bêta" } } else { "" }); $chg.Pct = 10.0; $chg.Max = 20.0   # suite du lanceur .exe (0 -> 10 %)
+    $chg.Anglais = $en
+    $chg.Etape = if ($en) { "Preparing startup…" } else { "Préparation du démarrage…" }
+    $chg.Version = "v$version" + $(if ($beta) { if ($en) { " beta" } else { " bêta" } } else { "" }); $chg.Pct = 10.0   # suite du lanceur .exe (0 -> 10 %)
     $chg.Logo = Join-Path $racine "assets\logo.png"; $chg.Ico = Join-Path $racine "assets\lukzyr.ico"
-    if ($env:LK_CHARGEMENT_PS) { throw "écran PowerShell demandé (test)" }
     # DLL chargée depuis ses octets : marche même si le zip téléchargé a « bloqué » les fichiers
     $dll = Join-Path $racine "scripts\LkChargement.dll"
+    if ($env:LK_CHARGEMENT_PS) { throw "écran PowerShell demandé (test)" }
     if (-not ("LkChargement" -as [type])) { [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll)) }
-    if (-not [LkChargement]::Start([bool]$chg.Clair, [string]$chg.Version, [string]$racine, [string]$chg.Etape, 10, 20)) { throw ([LkChargement]::DerniereErreur) }
+    Initialiser-IdentiteAppli $racine
+    if (-not [LkChargement]::StartAsync([bool]$chg.Clair, [string]$chg.Version, [string]$racine, [string]$chg.Etape, 10, [bool]$chg.Reduit, [bool]$en)) { throw ([LkChargement]::DerniereErreur) }
+    $script:attenteChargement = [Diagnostics.Stopwatch]::StartNew()
     $script:modeChargement = "dll"
   } catch {
     $script:erreurChargement = "$($_.Exception.Message)"
-    try {
-      Activer-DpiChargement
-      $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = "STA"; $rs.ThreadOptions = "ReuseThread"; $rs.Open()
-      $rs.SessionStateProxy.SetVariable("chg", $chg)
-      $ps = [powershell]::Create(); $ps.Runspace = $rs; [void]$ps.AddScript($codeChargement)
-      $script:chgPs = $ps; $script:chgH = $ps.BeginInvoke(); $script:modeChargement = "ps"
-    } catch { $script:chgPs = $null; $script:modeChargement = "" }
+    Demarrer-SecoursChargement
   }
 }
 function Texte-Chargement($texte) { if (Get-Command T -ErrorAction SilentlyContinue) { T $texte } else { $texte } }
-# Étape suivante : $pct = début, $max = fin de l'étape (la barre avance doucement entre les deux)
+# Les pourcentages correspondent aux étapes effectivement atteintes.
 function Etape-Chargement($pct, $max, $texte) {
   try {
+    $avance = [double]$pct
+    if ($chg.Pret -or $chg.Ferme -or [double]::IsNaN($avance) -or [double]::IsInfinity($avance) -or $avance -lt $chg.Pct) { return }
     $tx = if ($texte) { Texte-Chargement $texte } else { $null }
-    if ($script:modeChargement -eq "dll") { [LkChargement]::Step([float]$pct, [float]$max, $tx); return }
-    $chg.Pct = [double]$pct; $chg.Max = [double]$max; if ($tx) { $chg.Etape = $tx }
+    $chg.Pct = [math]::Min(99.0, $avance); if ($tx) { $chg.Etape = $tx }
+    if ($script:modeChargement -eq "dll") {
+      [LkChargement]::Step([float]$pct, [float]$max, $tx)
+      if (([LkChargement]::DerniereErreur -or (-not [LkChargement]::InitialisationTerminee -and $script:attenteChargement.ElapsedMilliseconds -ge 1200)) -and [LkChargement]::AnnulerInitialisation()) {
+        $script:erreurChargement = [LkChargement]::DerniereErreur
+        if (-not $script:erreurChargement) { $script:erreurChargement = "L'affichage de la DLL a dépassé le délai de secours." }
+        Demarrer-SecoursChargement
+      }
+    }
   } catch {}
 }
-# v5.3 : la fenêtre principale est entièrement affichée (opaque) : l'écran peut s'effacer en fondu
-function Pret-Chargement {
+function Signaler-RelaiChargement($nom) {
+  if (-not $nom) { return }
   try {
-    if ($script:modeChargement -eq "dll") { [LkChargement]::Ready(); return }
-    $chg.Pret = $true
+    $relai = [Threading.EventWaitHandle]::OpenExisting($nom)
+    try { [void]$relai.Set() } finally { $relai.Dispose() }
   } catch {}
 }
-# Fin : la barre file à 100 % puis l'écran s'efface en fondu, une fois la fenêtre principale visible
-function Fin-Chargement {
+# La fenêtre principale est opaque et dessinée : le chargement peut se refermer.
+function Pret-Chargement {
+  if ($chg.Pret -or $chg.Ferme) { return }
   try {
     $tx = Texte-Chargement "Prêt"
-    if ($script:modeChargement -eq "dll") { [LkChargement]::Finish($tx); return }
-    $chg.Etape = $tx; $chg.Pct = 100.0; $chg.Max = 100.0; $chg.Fin = $true
-  } catch {}
+    if ($script:modeChargement -eq "dll") { [LkChargement]::Finish($tx); [LkChargement]::Ready() }
+    else { $chg.Etape = $tx; $chg.Pct = 100.0; $chg.Fin = $true }
+  } catch {} finally {
+    $chg.Pret = $true
+    if ($script:modeChargement -ne "dll") { Signaler-RelaiChargement $chg.Principal }
+  }
 }
-# Fermeture garantie (fenêtre fermée, ou filet de sécurité 2 s après l'affichage)
 function Fermer-Chargement {
   try {
-    if ($script:modeChargement -eq "dll") { [LkChargement]::Close(); return }
     $chg.Fin = $true; $chg.Ferme = $true
+    if ($script:modeChargement -eq "dll") { [LkChargement]::Close(); return }
     # écran PowerShell : on poste aussi WM_CLOSE à sa fenêtre (marche même si son minuteur ne tourne plus)
     if ($chg.Hwnd -ne [IntPtr]::Zero -and ("LkNative" -as [type])) { [void][LkNative]::PostMessage([IntPtr]$chg.Hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
   } catch {}

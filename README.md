@@ -6,9 +6,9 @@
 <p align="center">v0.2 bêta · Windows 10 / 11</p>
 
 LuKZyR Optimisation est une petite application Windows (PowerShell 5.1 + WinForms, sans
-installation) qui rend un PC de jeu plus réactif **sans casser Windows** : chaque réglage
-est expliqué, marqué **SÛR / AVANCÉ / DÉFINITIF**, sauvegardé avant modification et
-annulable en un clic avec **« Tout annuler »**.
+installation) pour régler et entretenir un PC de jeu. L’aperçu indique les actions
+sélectionnées et signale les opérations irréversibles, comme la suppression de fichiers.
+**« Tout annuler »** restaure les réglages sauvegardés.
 
 > **Statut : v0.2 bêta.** Testée, mais encore sur peu de PC différents. En cas de souci :
 > Journal > « Exporter le journal », puis signale-le sur le
@@ -16,11 +16,12 @@ annulable en un clic avec **« Tout annuler »**.
 
 ## Notes de version
 
-### v0.2 bêta · build 6.10
+### v0.2 bêta · build 6.11
 
-- Le logo occupe un panneau dédié dès l’ouverture du lanceur. Le même écran accompagne le passage à la détection du matériel et à la préparation de l’interface.
-- L’étape en cours est indiquée sur trois, avec une courte description. La partie remplie de la barre reprend les couleurs cyan et violet du logo.
-- Le temps écoulé apparaît après huit secondes. L’écran est disponible en clair et en sombre, en français et en anglais, y compris avec le chargement de secours.
+- Le nettoyage utilise les dossiers Temp connus de Windows et du profil utilisateur. Une redirection de TEMP vers un dossier personnel est ignorée.
+- Aucun profil ne présélectionne la désactivation de l’intégrité de la mémoire. L’option reste accessible manuellement. La fiche Hibernation indique son effet sur le démarrage rapide.
+- Appliquer affiche les réglages sélectionnés avant validation sur toutes les pages. Une sélection limitée à d’autres pages demande confirmation.
+- L’aperçu distingue changements, réglages inchangés et états non vérifiés. La préférence GPU est distinguée de son activation effective. Le compteur dispose de son propre emplacement.
 
 ## Aperçu
 
@@ -101,7 +102,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.10](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.10.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.11](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.11.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.

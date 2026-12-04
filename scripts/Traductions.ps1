@@ -1,4 +1,4 @@
-# LuKZyR Optimisation - traductions de l'interface (français -> anglais)
+﻿# LuKZyR Optimisation - traductions de l'interface (français -> anglais)
 # Clé = texte français affiché, valeur = texte anglais. Un texte absent reste en français.
 $EN = @{
   # Barre latérale et pages
@@ -13,6 +13,8 @@ $EN = @{
   "Active ce que tu veux, puis clique sur Appliquer." = "Turn on what you want, then click Apply."
   "Applis lancées avec Windows : désactive celles qui ralentissent (réversible)." = "Apps launched with Windows: turn off the ones that slow you down (reversible)."
   "Choisis ton DNS et vide le cache DNS." = "Choose your DNS and flush the DNS cache."
+  "DNS, cache DNS et bande passante des mises à jour Windows." = "DNS, DNS cache, and Windows Update bandwidth."
+  "Jeu, affichage, alimentation et démarrage. Tout est annulable avec « Tout annuler »." = "Gaming, display, power, and startup. Undo these changes with `"Undo everything`"."
   "État des disques, de l'espace libre, de la température et de la mémoire." = "Disk health, free space, temperature and memory."
   "Raccourcis, « Tout annuler » et réglages de l'appli." = "Shortcuts, `"Undo everything`" and app settings."
   "Guide BIOS" = "BIOS guide"; "Personnalisé pour {0}." = "Personalised for {0} (guide text in French)."
@@ -42,6 +44,9 @@ $EN = @{
   "Applis préinstallées inutiles, pubs, Bing, widgets, télémétrie. Store, Xbox, Photos restent." = "Useless preinstalled apps, ads, Bing, widgets, telemetry. Store, Xbox, Photos stay."
   "Supprimer Copilot" = "Remove Copilot"; "Retire l'appli Copilot et masque son bouton." = "Removes the Copilot app and hides its button."
   "Désinstaller OneDrive" = "Uninstall OneDrive"; "Tes fichiers déjà synchronisés restent sur le PC." = "Your already synced files stay on the PC."
+  "Désinstaller antivirus / VPN tiers" = "Uninstall third-party antivirus / VPN"
+  "McAfee, Norton et ExpressVPN. Retire leur protection ou leur VPN." = "McAfee, Norton and ExpressVPN. Removes their protection or VPN."
+  "Désinstallation de McAfee, Norton et ExpressVPN" = "Uninstall McAfee, Norton and ExpressVPN"
   "Désinstaller Microsoft Edge" = "Uninstall Microsoft Edge"; "Garde WebView2. Fait après l'installation de Brave." = "Keeps WebView2. Done after Brave is installed."
   # Applications
   "JEUX" = "GAMES"; "COMMUNICATION / MUSIQUE" = "COMMUNICATION / MUSIC"; "UTILITAIRES" = "UTILITIES"
@@ -178,6 +183,15 @@ $EN = @{
   'AFFICHAGE' = 'DISPLAY'
   'RÉPARATION' = 'REPAIR'
   'SÉCURITÉ' = 'SAFETY'
+  'GRAPHIQUES ET AFFICHAGE' = 'GRAPHICS & DISPLAY'
+  'ALIMENTATION ET VEILLE' = 'POWER & SLEEP'
+  'FICHIERS ET CACHES' = 'FILES & CACHES'
+  'ENTRETIEN WINDOWS' = 'WINDOWS MAINTENANCE'
+  'APPLICATIONS PRÉINSTALLÉES' = 'PREINSTALLED APPS'
+  'ANTIVIRUS ET VPN TIERS' = 'THIRD-PARTY ANTIVIRUS & VPN'
+  'MISES À JOUR ET BANDE PASSANTE' = 'UPDATES & BANDWIDTH'
+  'SÉCURITÉ WINDOWS' = 'WINDOWS SECURITY'
+  'RESTAURATION' = 'RESTORE'
   'RACCOURCIS WINDOWS' = 'WINDOWS SHORTCUTS'
   'COMMUNICATION ET MUSIQUE' = 'COMMUNICATION & MUSIC'
   'NAVIGATEURS' = 'BROWSERS'
@@ -256,6 +270,7 @@ $EN = @{
   "Réduire" = "Minimize"
   "Thème clair / sombre" = "Light / dark theme"
   "Détection incomplète (l'appli reste utilisable)" = "Detection incomplete (the app still works)"
+  "Préparation des composants…" = "Preparing interface components…"
   "Détection du processeur..." = "Detecting the processor..."
   "Carte graphique..." = "Graphics card..."
   "Carte mère..." = "Motherboard..."
@@ -291,11 +306,48 @@ $EN = @{
   "Plus tard" = "Later"
   "Recherche : aller à" = "Search: go to"
   "Rechercher un réglage (Ctrl+F)" = "Search a setting (Ctrl+F)"
+  "Rechercher" = "Search"
+  "Effacer la recherche" = "Clear search"
+  "Résultats" = "Results"
+  "{0} résultat" = "{0} result"
+  "{0} résultats" = "{0} results"
+  "{0} sur {1} résultats" = "{0} of {1} results"
+  "↑ ↓ Naviguer    Entrée Ouvrir    Échap Fermer" = "↑ ↓ Browse    Enter Open    Esc Close"
   "Redémarre le PC pour que tout soit pris en compte." = "Restart the PC so everything takes effect."
   "Redémarrer maintenant" = "Restart now"
   "Réglages d'origine remis" = "Original settings restored"
   "Terminé, avec des erreurs" = "Done, with errors"
   "Voir le journal" = "View log"
+  "Opération terminée" = "Operation complete"
+  "EFFETS VISUELS DE WINDOWS" = "WINDOWS VISUAL EFFECTS"
+  "EXPLORATEUR DE FICHIERS" = "FILE EXPLORER"
+  "Explorateur" = "File Explorer"
+  "Choisis les listes affichées à l’accueil de l’Explorateur." = "Choose which lists appear on File Explorer Home."
+  "Masquer les fichiers récents" = "Hide recent files"
+  "Allège l’accueil de l’Explorateur en masquant la liste des fichiers récents. Réversible pour ce compte." = "Hides the recent files list on File Explorer Home. Reversible for this account."
+  "Masquer les dossiers fréquents" = "Hide frequent folders"
+  "Allège l’accueil de l’Explorateur en masquant les dossiers suggérés. Les dossiers épinglés restent visibles." = "Hides suggested folders on File Explorer Home. Pinned folders remain visible."
+  "Réduire les animations des fenêtres" = "Reduce window animations"
+  "Retire l’animation de réduction et d’agrandissement pour ce compte. Prend effet à la prochaine connexion." = "Turns off minimize and maximize animations for this account. Takes effect at the next sign-in."
+  "Réduire les animations de la barre des tâches" = "Reduce taskbar animations"
+  "Retire les animations des icônes de la barre des tâches pour ce compte. Prend effet à la prochaine connexion." = "Turns off taskbar icon animations for this account. Takes effect at the next sign-in."
+  "Étapes en échec" = "Failed steps"
+  "Réglages restaurés" = "Restored settings"
+  "Éléments traités" = "Items processed"
+  "{0} étape en échec" = "{0} failed step"
+  "{0} étapes en échec" = "{0} failed steps"
+  "{0} élément traité" = "{0} item processed"
+  "{0} éléments traités" = "{0} items processed"
+  "Point de restauration récent réutilisé." = "A recent restore point was reused."
+  "Point de restauration créé." = "Restore point created."
+  "Exécution sans point de restauration." = "Ran without a restore point."
+  "Certains réglages prennent effet au redémarrage." = "Some settings take effect after a restart."
+  "Enregistre ton travail avant de redémarrer le PC. Redémarrer maintenant ?" = "Save your work before restarting the PC. Restart now?"
+  "Le PC n'a pas pu redémarrer. Consulte le Journal." = "The PC could not restart. See the Log."
+  "En un coup d’œil" = "At a glance"
+  "Dans ce rapport" = "In this report"
+  "Aucune donnée disponible." = "No data available."
+  "Barrette {0}" = "Module {0}"
   "{0} réglage(s) appliqué(s) en {1} min · point de restauration créé." = "{0} setting(s) applied in {1} min · restore point created."
   "{0} valeur(s) d'origine remise(s) en {1} min." = "{0} original value(s) restored in {1} min."
   "{0} étape(s) avec une erreur : {1}. Détails dans le Journal." = "{0} step(s) with an error: {1}. Details in the Log."
@@ -346,6 +398,8 @@ $EN = @{
   "Continuer quand même, SANS point de restauration ?" = "Continue anyway, WITHOUT a restore point?"
   "Non = tout arrêter : rien n'a encore été modifié." = "No = stop everything: nothing has been changed yet."
   "Arrêté : rien n'a été modifié." = "Stopped: nothing was changed."; "Arrêté : rien n'a été modifié" = "Stopped: nothing was changed"
+  "Exécution arrêtée" = "Execution stopped"
+  "Impossible de rétablir la fréquence des points de restauration. Consulte le Journal." = "The restore point frequency could not be reset. See the Log."
   "Le point de restauration n'a pas pu être créé : tu as choisi de tout arrêter." = "The restore point could not be created: you chose to stop everything."
   "{0} réglage(s) appliqué(s) en {1} min · SANS point de restauration." = "{0} setting(s) applied in {1} min · WITHOUT a restore point."
   "L'étape en cours sera arrêtée (avec tout ce qu'elle a lancé) et peut rester à moitié faite." = "The current step will be stopped (with everything it started) and may be left half done."
@@ -450,6 +504,9 @@ $EN['ouverte'] = 'open'
 $EN['pas lancée'] = 'not running'
 $EN['Aucune des applis cochées n''est ouverte et le plan d''alimentation est déjà le bon : rien à faire.'] = 'None of the checked apps is open and the power plan is already right: nothing to do.'
 $EN['Session de jeu impossible'] = 'Game session failed'
+$EN["Impossible d'activer le plan d'alimentation de la session."] = 'Could not activate the game session power plan.'
+$EN['État de la session illisible.'] = 'The game session file could not be read.'
+$EN["Impossible de rétablir le plan d'alimentation. La session est conservée pour réessayer."] = 'Could not restore the power plan. The session was kept so you can retry.'
 $EN['Session de jeu démarrée'] = 'Game session started'
 $EN['aucune appli fermée'] = 'no app closed'
 $EN['plan Performances élevées'] = 'high performance plan'
@@ -519,6 +576,7 @@ $EN['adresse refusée (https obligatoire)'] = 'address refused (https required)'
 
 # v5.8 : interface « barre latérale » (navigation, tableau de bord, score d'optimisation)
 $EN['Tout est annulable'] = 'Everything can be undone'
+$EN['Sauvegarde des réglages'] = 'Settings backup'
 $EN['Point de restauration + sauvegarde avant chaque changement.'] = 'Restore point + backup before every change.'
 $EN['Remet les réglages modifiés par LuKZyR à leur valeur d''origine.'] = 'Puts the settings changed by LuKZyR back to their original value.'
 $EN['Session en cours'] = 'Session running'
@@ -723,3 +781,65 @@ $EN['Diagnostic du matériel sans alerte'] = 'Hardware diagnostics without warni
 $EN['Désactiver la tâche'] = 'Disable task'
 $EN['Réparation des réglages'] = 'Repairing settings'
 $EN['{0} réglage(s) appliqué(s) en {1} min · point de restauration récent réutilisé (créé il y a moins de 10 min).'] = '{0} setting(s) applied in {1} min · recent restore point reused (created less than 10 min ago).'
+
+$EN["Détection du matériel…"] = "Detecting hardware…"
+$EN["Lecture indisponible au démarrage."] = "Reading unavailable at startup."
+$EN["Non communiqué"] = "Unavailable"
+$EN["État de la batterie inconnu : l'hibernation est protégée."] = "Battery status unknown: hibernation is protected."
+$EN["État de la batterie inconnu : le plan reste inchangé."] = "Battery status unknown: the power plan stays unchanged."
+$EN["La session est conservée pour réessayer les relances."] = "The session is kept so you can retry opening the apps."
+
+# Aperçu de l’Accueil et états visibles dans Performance
+$EN['Voir les réglages recommandés'] = 'Review recommended settings'
+$EN['Consulte les changements avant de décider de les appliquer.'] = 'Review the changes before deciding whether to apply them.'
+$EN['PROFILS'] = 'PROFILES'
+$EN['Aperçu des réglages'] = 'Settings preview'
+$EN['Aucun changement avant de cliquer sur Appliquer.'] = 'Nothing changes until you choose Apply.'
+$EN['Peut réduire la latence en jeu.'] = 'May reduce latency in games.'
+$EN['Redémarrage requis'] = 'Restart required'
+$EN['Hibernation'] = 'Hibernation'
+$EN["Libère de l’espace et coupe le démarrage rapide."] = "Frees space and turns off Fast Startup."
+$EN['Protégée sur ce PC avec batterie.'] = 'Protected on this battery-powered PC.'
+$EN['Protégée : état de la batterie inconnu.'] = 'Protected: battery status is unknown.'
+$EN['Windows : état inconnu'] = 'Windows: status unknown'
+$EN['Windows : désactivée'] = 'Windows: off'
+$EN['Windows : activée'] = 'Windows: on'
+
+# Aperçu comparatif du plan
+$EN["Changements"] = "Changes"
+$EN["Réglages inchangés"] = "Unchanged settings"
+$EN["Réglage"] = "Setting"
+$EN["Avant"] = "Before"
+$EN["Après application"] = "After applying"
+$EN["À savoir"] = "Notes"
+$EN["À appliquer"] = "Apply setting"
+$EN["État inconnu"] = "Status unknown"
+$EN["État non vérifié"] = "Not checked"
+$EN["Aucun élément dans cette vue."] = "No items in this view."
+$EN["Demande de désactivation"] = "Request to turn off"
+$EN["Réglage avancé"] = "Advanced setting"
+$EN["Non annulable"] = "Cannot be undone"
+$EN["Redémarrage si pris en charge"] = "Restart if supported"
+$EN["Déjà configuré"] = "Already configured"
+$EN["Réapplication possible"] = "May be reapplied"
+$EN["Redémarrage requis pour la demande"] = "Restart required for this request"
+$EN["Désactiver VBS réduit la protection de Windows."] = "Turning off VBS reduces Windows protection."
+$EN["Les réglages déjà en place peuvent être réappliqués."] = "Settings already in place may be reapplied."
+$EN["À vérifier"] = "Review before applying"
+$EN["Vider"] = "Clear"
+$EN["Désactivée"] = "Off"
+$EN["Activée"] = "On"
+$EN["Activé"] = "On"
+$EN["Désactivé"] = "Off"
+$EN["Activation + capture coupée"] = "Enable; disable capture"
+$EN["Configuration différente"] = "Different configuration"
+$EN["Capture déjà coupée"] = "Capture already off"
+$EN["{0} réglage(s) sélectionné(s)"] = "{0} selected setting(s)"
+$EN["Coupe aussi le démarrage rapide."] = "Also turns off Fast Startup."
+$EN["Activation demandée"] = "Enable requested"
+$EN["Désactivation demandée"] = "Disable requested"
+$EN["Aucun réglage sélectionné sur cette page. Voir les {0} réglage(s) de {1} ?"] = "No settings selected on this page. Review the {0} setting(s) from {1}?"
+
+$EN["Réglages sélectionnés"] = "Selected settings"
+$EN["Affiche les réglages sélectionnés avant de les appliquer."] = "Review the selected settings before applying them."
+$EN["Lire les avertissements"] = "Read all warnings"

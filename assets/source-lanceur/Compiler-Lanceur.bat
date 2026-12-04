@@ -14,11 +14,11 @@ cd /d "%~dp0"
 set "EXE=echec"
 set "DLL=echec"
 if exist "..\..\LuKZyR Optimisation.exe" attrib -r "..\..\LuKZyR Optimisation.exe"
-"%CSC%" /nologo /target:winexe /platform:anycpu /win32icon:..\lukzyr.ico /win32manifest:app.manifest /out:"..\..\LuKZyR Optimisation.exe" Lanceur.cs
+"%CSC%" /nologo /target:winexe /platform:anycpu /define:LK_LANCEUR /win32icon:..\lukzyr.ico /win32manifest:app.manifest /out:"..\..\LuKZyR Optimisation.exe" Lanceur.cs LkChargement.cs LkIdentiteAppli.cs
 if not errorlevel 1 set "EXE=OK"
 rem ecran de chargement de l'appli (scripts\LkChargement.dll)
 if exist "..\..\scripts\LkChargement.dll" attrib -r "..\..\scripts\LkChargement.dll"
-"%CSC%" /nologo /target:library /platform:anycpu /out:"..\..\scripts\LkChargement.dll" LkChargement.cs
+"%CSC%" /nologo /target:library /platform:anycpu /out:"..\..\scripts\LkChargement.dll" LkChargement.cs LkIdentiteAppli.cs
 if not errorlevel 1 set "DLL=OK"
 echo.
 echo "LuKZyR Optimisation.exe"  : %EXE%

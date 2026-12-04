@@ -1,0 +1,5 @@
+﻿LuKZyR Optimisation v0.2 bêta · build 6.11
+
+Depuis l’accueil, ouvre « Voir les réglages recommandés » pour consulter un profil. « Appliquer » permet de vérifier ta propre sélection. Les trois onglets indiquent combien de réglages ont une différence confirmée, sont déjà configurés ou ont un état non vérifié. Chaque onglet filtre uniquement l’affichage.
+
+Annuler, Échap ou la croix ferment l’aperçu. Confirmer avec « Appliquer » lance les opérations sur ce PC. L’application retrouve les préférences et la sauvegarde LuKZyR existantes pour que « Tout annuler » reste disponible après la mise à jour.

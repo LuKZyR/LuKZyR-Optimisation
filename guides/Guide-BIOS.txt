@@ -1,4 +1,4 @@
-GUIDE BIOS GÉNÉRIQUE - LuKZyR Optimisation v3.1
+﻿GUIDE BIOS GÉNÉRIQUE - LuKZyR Optimisation v3.1
 ================================================
 Ce fichier est un guide de secours, valable pour toutes les cartes mères.
 Pour un guide adapté à TA carte mère (touche, menus, état de ta RAM, de

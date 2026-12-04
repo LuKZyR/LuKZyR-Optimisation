@@ -1,4 +1,4 @@
-param([string]$Fichier = "", [switch]$NonInteractif)
+﻿param([string]$Fichier = "", [switch]$NonInteractif)
 # LuKZyR Optimisation v5.14 - Réparer les réglages laissés par d'autres « optimiseurs »
 # Peut être chargé (dot-source) par l'interface pour la DÉTECTION (lecture seule), ou lancé pour RÉPARER :
 #   -NonInteractif -Fichier "C:\ProgramData\Lukzyr\a-reparer.json"   ({ "Reparer": [...], "Taches": [...] })
@@ -24,9 +24,14 @@ $script:ServicesDefaut = [ordered]@{ SysMain = "Automatic"; WSearch = "Automatic
 $script:RegexTachesExclues = '(?i)google|chrome|chromium|msedge|\bedge\b|brave|firefox|mozilla|opera|vivaldi|yandex|waterfox|librewolf|thorium|tor ?browser|microsoft|windows|onedrive|office|teams|lukzyr|' +
   'defender|avast|avg|avira|norton|symantec|mcafee|kaspersky|eset|bitdefender|malwarebytes|sophos|trend ?micro|f-secure|panda|comodo|webroot|g ?data|emsisoft|crowdstrike|sentinel|zonealarm|360 ?total|adaware'
 
-function Lire-Bcd {
+function Lire-Bcd([switch]$ExigerLecture) {
   $r = @{}
+  $global:LASTEXITCODE = 1
   foreach ($l in @(& bcdedit.exe /enum "{current}" 2>$null)) { if ("$l" -match '^\s*(useplatformclock|useplatformtick|disabledynamictick|tscsyncpolicy)\s+(\S+)') { $r[$matches[1].ToLower()] = $matches[2] } }
+  if ($global:LASTEXITCODE -ne 0) {
+    if ($ExigerLecture) { throw "configuration du démarrage illisible (bcdedit code $global:LASTEXITCODE)" }
+    return @{}
+  }
   return $r
 }
 function Taille-Pagefile {
@@ -80,18 +85,28 @@ function Lire-EtatsProteges {
   [void]$l.Add([pscustomobject]@{ Id = "WinDefend"; Demarrage = "$($wd.StartType)"; Statut = "$($wd.Status)"; Ok = ($wdOk -or $autres.Count -gt 0); Antivirus = ($autres -join ", ") })
   return @($l)
 }
+function Infos-Tache($t) {
+  $exe = ""
+  foreach ($a in @($t.Actions)) {
+    if ($a.Execute) { $exe = [Environment]::ExpandEnvironmentVariables("$($a.Execute)".Trim('"')); break }
+  }
+  $editeur = ""
+  if ($exe -and (Test-Path -LiteralPath $exe)) {
+    try { $editeur = "$((Get-Item -LiteralPath $exe -ErrorAction Stop).VersionInfo.CompanyName)".Trim() } catch {}
+  }
+  return @{ Exe = $exe; Editeur = $editeur }
+}
 # Tâches planifiées d'AUTRES éditeurs, actives (hors Microsoft, navigateurs, sécurité)
 function Lister-TachesTierces {
   $l = New-Object System.Collections.ArrayList
   foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
     if ("$($t.TaskPath)" -like '\Microsoft\*' -or "$($t.State)" -eq "Disabled") { continue }
-    $exe = ""; foreach ($a in @($t.Actions)) { if ($a.Execute) { $exe = [Environment]::ExpandEnvironmentVariables("$($a.Execute)".Trim('"')); break } }
-    $editeur = ""; if ($exe -and (Test-Path -LiteralPath $exe)) { try { $editeur = "$((Get-Item -LiteralPath $exe).VersionInfo.CompanyName)".Trim() } catch {} }
-    if ("$($t.TaskName) $($t.TaskPath) $($t.Author) $exe $editeur" -match $script:RegexTachesExclues) { continue }
+    $infos = Infos-Tache $t
+    if ("$($t.TaskName) $($t.TaskPath) $($t.Author) $($infos.Exe) $($infos.Editeur)" -match $script:RegexTachesExclues) { continue }
     $quand = @(foreach ($d in @($t.Triggers)) {
       switch -Regex ("$($d.CimClass.CimClassName)") { 'Logon' { "logon" } 'Boot' { "boot" } 'Daily|Weekly|Monthly' { "schedule" } 'Idle' { "idle" } 'Time' { "time" } 'Event' { "event" } default { "other" } }
     }) | Select-Object -Unique
-    [void]$l.Add([pscustomobject]@{ Plein = "$($t.TaskPath)$($t.TaskName)"; Nom = "$($t.TaskName)"; Editeur = $editeur; Exe = $exe; Quand = @($quand) })
+    [void]$l.Add([pscustomobject]@{ Plein = "$($t.TaskPath)$($t.TaskName)"; Nom = "$($t.TaskName)"; Editeur = $infos.Editeur; Exe = $infos.Exe; Quand = @($quand) })
   }
   return @($l | Sort-Object Nom)
 }
@@ -101,7 +116,7 @@ function Reparer-Element($id, $d) {
   switch -Wildcard ($id) {
     "bcd:*" {
       $n = $id.Substring(4); if ($script:BcdConnus -notcontains $n) { Write-Host " - Ignoré (inconnu) : $id"; return $false }
-      $bcd = Lire-Bcd; if (-not $bcd.ContainsKey($n)) { Write-Host " - $n : déjà à la valeur de Windows."; return $true }
+      $bcd = Lire-Bcd -ExigerLecture; if (-not $bcd.ContainsKey($n)) { Write-Host " - $n : déjà à la valeur de Windows."; return $true }
       # copie complète de la configuration de démarrage, une seule fois (bcdedit /import pour revenir en arrière à la main)
       $copie = Join-Path $env:ProgramData "Lukzyr\bcd-avant-reparation.bak"
       if (-not (Test-Path -LiteralPath $copie)) { & bcdedit.exe /export "$copie" 2>&1 | Out-Null }
@@ -111,9 +126,14 @@ function Reparer-Element($id, $d) {
       Write-Host " - ÉCHEC : bcdedit /deletevalue $n (code $LASTEXITCODE)." -ForegroundColor Red; return $false
     }
     "pagefile" {
+      try {
+        $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+        if ($cs.AutomaticManagedPagefile -isnot [bool]) { throw "mode du fichier d'échange indisponible" }
+      } catch { Write-Host " - ÉCHEC : fichier d'échange non modifié ($($_.Exception.Message))." -ForegroundColor Red; return $false }
+      [void](Retenir-Special "pagefile-auto" $cs.AutomaticManagedPagefile $d)
       [void](Retenir-Registre @($script:ClePagefile) $d); Ecrire-Sauvegarde $d
       $ok = $false
-      try { $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop; Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true } -ErrorAction Stop; $ok = $true } catch {}
+      try { Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true } -ErrorAction Stop; $ok = $true } catch {}
       if (-not $ok) { try { Ecrire-ValeurReg $script:ClePagefile ([ordered]@{ Existe = $true; Type = "MultiString"; Valeur = @("?:\pagefile.sys") }); $ok = $true } catch {} }
       if ($ok) { Write-Host " - Fichier d'échange rendu à Windows (taille automatique, effectif après redémarrage)." -ForegroundColor Green } else { Write-Host " - ÉCHEC : fichier d'échange non modifié." -ForegroundColor Red }
       return $ok
@@ -124,7 +144,10 @@ function Reparer-Element($id, $d) {
       $mode = $script:ServicesDefaut[$s]
       if ($mode -eq "AutomaticDelayedStart") { & sc.exe config $s start= delayed-auto 2>&1 | Out-Null; $ok = ($LASTEXITCODE -eq 0) }
       else { try { Set-Service $s -StartupType $mode -ErrorAction Stop; $ok = $true } catch { $ok = $false } }
-      if ($ok -and $mode -ne "Manual") { Start-Service $s -ErrorAction SilentlyContinue }
+      if ($ok -and $mode -ne "Manual") {
+        try { Start-Service $s -ErrorAction Stop }
+        catch { Write-Host " - ÉCHEC : le démarrage du service $s a échoué ($($_.Exception.Message))." -ForegroundColor Red; return $false }
+      }
       if ($ok) { Write-Host " - Service $s remis au démarrage par défaut de Windows." -ForegroundColor Green } else { Write-Host " - ÉCHEC : service $s non modifié." -ForegroundColor Red }
       return $ok
     }
@@ -159,10 +182,15 @@ function Reparer-Element($id, $d) {
 function Desactiver-Tache($plein, $d) {
   if ("$plein" -like '\Microsoft\*' -or "$plein" -notlike '\*') { Write-Host " - Ignoré (tâche protégée) : $plein"; return $false }
   $i = $plein.LastIndexOf('\'); $chemin = $plein.Substring(0, $i + 1); $nom = $plein.Substring($i + 1)
-  $t = Get-ScheduledTask -TaskPath $chemin -TaskName $nom -ErrorAction SilentlyContinue
-  if (-not $t) { Write-Host " - Tâche introuvable (déjà supprimée ?) : $plein"; return $true }
-  $exe = ""; foreach ($a in @($t.Actions)) { if ($a.Execute) { $exe = "$($a.Execute)"; break } }
-  if ("$($t.TaskName) $($t.TaskPath) $($t.Author) $exe" -match $script:RegexTachesExclues) { Write-Host " - Ignoré (navigateur, sécurité ou Microsoft) : $plein"; return $false }
+  try { $t = Get-ScheduledTask -TaskPath $chemin -TaskName $nom -ErrorAction Stop }
+  catch {
+    if ($_.CategoryInfo.Category -eq "ObjectNotFound") { Write-Host " - Tâche introuvable : $plein"; return $true }
+    Write-Host " - ÉCHEC : lecture de la tâche $plein ($($_.Exception.Message))." -ForegroundColor Red
+    return $false
+  }
+  if (-not $t) { Write-Host " - Tâche introuvable : $plein"; return $true }
+  $infos = Infos-Tache $t
+  if ("$($t.TaskName) $($t.TaskPath) $($t.Author) $($infos.Exe) $($infos.Editeur)" -match $script:RegexTachesExclues) { Write-Host " - Ignoré (navigateur, sécurité ou Microsoft) : $plein"; return $false }
   if ("$($t.State)" -eq "Disabled") { Write-Host " - Déjà désactivée : $plein"; return $true }
   [void](Retenir-Special "tache:$plein" "$($t.State)" $d); Ecrire-Sauvegarde $d
   try { [void](Disable-ScheduledTask -InputObject $t -ErrorAction Stop); Write-Host " - Tâche désactivée : $plein" -ForegroundColor Green; return $true }
@@ -172,13 +200,18 @@ function Desactiver-Tache($plein, $d) {
 # --- Exécution directe ---
 if ($MyInvocation.InvocationName -ne '.') {
   Write-Host "==> Réparation des réglages"
-  if (-not $Fichier -or -not (Test-Path -LiteralPath $Fichier)) { Write-Host " - Rien à réparer (liste absente)."; exit 0 }
+  if (-not $Fichier) { Write-Host " - Rien à réparer (aucune liste fournie)."; exit 0 }
+  if (-not (Test-Path -LiteralPath $Fichier -PathType Leaf)) { Write-Host " - ÉCHEC : liste introuvable ($Fichier)." -ForegroundColor Red; exit 1 }
   $j = $null; try { $j = Get-Content -LiteralPath $Fichier -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
   if (-not $j) { Write-Host " - ÉCHEC : liste illisible ($Fichier)." -ForegroundColor Red; exit 1 }
-  $d = Lire-Sauvegarde; $ko = 0
-  foreach ($id in @($j.Reparer | Where-Object { $_ })) { Write-Host "==> $id"; if (-not (Reparer-Element "$id" $d)) { $ko++ } }
-  foreach ($t in @($j.Taches | Where-Object { $_ })) { if (-not (Desactiver-Tache "$t" $d)) { $ko++ } }
-  Ecrire-Sauvegarde $d
+  try {
+    $d = Lire-Sauvegarde; $ko = 0
+    foreach ($id in @($j.Reparer | Where-Object { $_ })) { Write-Host "==> $id"; if (-not (Reparer-Element "$id" $d)) { $ko++ } }
+    foreach ($t in @($j.Taches | Where-Object { $_ })) { if (-not (Desactiver-Tache "$t" $d)) { $ko++ } }
+  } catch {
+    Write-Host " - Arrêt des réparations : $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+  }
   Remove-Item -LiteralPath $Fichier -Force -ErrorAction SilentlyContinue
   Write-Host " - Defender, Windows Update et l'Optimisation de la distribution n'ont pas été touchés. Tout est annulable avec « Tout annuler »."
   if ($ko) { exit 1 } else { exit 0 }

@@ -1,4 +1,4 @@
-param([string]$Elements = "", [switch]$Sauvegarder, [switch]$Restaurer, [switch]$NonInteractif)
+﻿param([string]$Elements = "", [switch]$Sauvegarder, [switch]$Restaurer, [switch]$NonInteractif)
 # LuKZyR Optimisation - « Tout annuler »
 # Sauvegarde la valeur D'ORIGINE de chaque réglage que l'appli modifie, dans
 # C:\ProgramData\Lukzyr\sauvegarde-reglages.json (la 1re valeur vue est gardée : un 2e passage
@@ -18,6 +18,10 @@ $script:CatalogueReglages = @{
   "optim:VBS" = @{ Registre = @("HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity|Enabled", "HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard|EnableVirtualizationBasedSecurity") }
   "optim:AssistantStockage" = @{ Registre = @("HKCU\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy|01") }
   "optim:Transparence" = @{ Registre = @("HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize|EnableTransparency") }
+  "optim:AnimationsFenetre" = @{ Registre = @("HKCU\Control Panel\Desktop\WindowMetrics|MinAnimate") }
+  "optim:AnimationsBarre" = @{ Registre = @("HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced|TaskbarAnimations") }
+  "optim:ExplorateurRecents" = @{ Registre = @("HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer|ShowRecent") }
+  "optim:ExplorateurFrequents" = @{ Registre = @("HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer|ShowFrequent") }
   "optim:OptimDistribution" = @{ Registre = @("HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization|DODownloadMode", "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config|DODownloadMode") }
   "optim:Alimentation" = @{ Special = @("alimentation") }
   "optim:PlanEquilibre" = @{ Special = @("alimentation") }
@@ -92,21 +96,101 @@ function Ecrire-ValeurReg($id, $etat) {
 }
 
 # --- Fichier de sauvegarde ---
+function Lire-ContenuSauvegarde {
+  if (Test-Path -LiteralPath $script:FichierSauvegarde -ErrorAction Stop) {
+    return [IO.File]::ReadAllText($script:FichierSauvegarde, [Text.Encoding]::UTF8)
+  }
+  return $null
+}
+
+function Verrouiller-Sauvegarde {
+  [void][IO.Directory]::CreateDirectory((Split-Path $script:FichierSauvegarde))
+  try {
+    return [IO.File]::Open("$script:FichierSauvegarde.lock", [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  } catch {
+    throw "Impossible de verrouiller la sauvegarde. Si une autre opération LuKZyR est ouverte, attends sa fin. $($_.Exception.Message)"
+  }
+}
+
 function Lire-Sauvegarde {
-  $s = $null
-  if (Test-Path $script:FichierSauvegarde) { try { $s = Get-Content $script:FichierSauvegarde -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null } }
-  $d = [ordered]@{ Version = 1; Creee = (Get-Date -Format s); Registre = [ordered]@{}; Services = [ordered]@{}; Speciaux = [ordered]@{}; Dns = [ordered]@{} }
-  if ($s) {
-    if ($s.Creee) { $d.Creee = $s.Creee }
+  $d = [ordered]@{ Version = 2; Creee = (Get-Date -Format s); Registre = [ordered]@{}; Services = [ordered]@{}; Speciaux = [ordered]@{}; Dns = [ordered]@{} }
+  try {
+    $contenu = Lire-ContenuSauvegarde
+    # Métadonnée PowerShell, non sérialisée dans le dictionnaire JSON.
+    Add-Member -InputObject $d -NotePropertyName ContenuLu -NotePropertyValue $contenu
+    if ($null -eq $contenu) { return $d }
+    if ([string]::IsNullOrWhiteSpace($contenu)) { throw "le fichier est vide" }
+    $debut = $contenu.TrimStart(); if ($debut.Length -and [int]$debut[0] -eq 0xFEFF) { $debut = $debut.Substring(1).TrimStart() }
+    # ConvertFrom-Json déroule parfois un tableau racine d'un seul objet sous Windows PowerShell 5.1.
+    if (-not $debut.StartsWith("{")) { throw "la racine JSON n'est pas un objet" }
+    $s = $contenu | ConvertFrom-Json -ErrorAction Stop
+    if ($null -eq $s -or $s -is [array] -or $s -is [string] -or $s -is [ValueType]) { throw "la racine JSON n'est pas un objet" }
+    $proprietes = @($s.PSObject.Properties.Name)
     foreach ($sec in "Registre", "Services", "Speciaux", "Dns") {
-      if ($s.$sec) { foreach ($p in $s.$sec.PSObject.Properties) { $d[$sec][$p.Name] = $p.Value } }
+      if ($proprietes -notcontains $sec -or $null -eq $s.$sec -or $s.$sec -is [array] -or $s.$sec -is [string] -or $s.$sec -is [ValueType]) {
+        throw "la section « $sec » est absente ou invalide"
+      }
     }
+    foreach ($p in $s.Registre.PSObject.Properties) {
+      $v = $p.Value
+      if ($v.Existe -isnot [bool] -or ($v.Existe -and
+          ($v.Type -notin @("DWord", "QWord", "String", "ExpandString", "MultiString", "Binary") -or $null -eq $v.Valeur))) {
+        throw "état de registre invalide pour « $($p.Name) »"
+      }
+    }
+    foreach ($p in $s.Dns.PSObject.Properties) {
+      if ($p.Value.IPv4 -isnot [string] -or $p.Value.IPv6 -isnot [string]) {
+        throw "état DNS incomplet pour « $($p.Name) »"
+      }
+    }
+    foreach ($p in $s.Speciaux.PSObject.Properties) {
+      if ($p.Value -isnot [string] -and $p.Value -isnot [ValueType]) {
+        throw "état spécial invalide pour « $($p.Name) »"
+      }
+      if ($p.Name -eq "pagefile-auto" -and $p.Value -isnot [bool]) { throw "mode du fichier d'échange invalide" }
+    }
+  } catch {
+    $message = "Sauvegarde illisible : $script:FichierSauvegarde ($($_.Exception.Message)). Le fichier a été conservé et aucune donnée ne sera écrasée."
+    Write-Host " - ÉCHEC : $message" -ForegroundColor Red
+    throw [System.IO.InvalidDataException]::new($message, $_.Exception)
+  }
+  if ($s.Creee) { $d.Creee = $s.Creee }
+  foreach ($sec in "Registre", "Services", "Speciaux", "Dns") {
+    foreach ($p in $s.$sec.PSObject.Properties) { $d[$sec][$p.Name] = $p.Value }
   }
   return $d
 }
 function Ecrire-Sauvegarde($d) {
-  [void](New-Item -ItemType Directory -Force (Split-Path $script:FichierSauvegarde))
-  [IO.File]::WriteAllText($script:FichierSauvegarde, ($d | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
+  $dossier = Split-Path $script:FichierSauvegarde
+  $temporaire = Join-Path $dossier ("sauvegarde-reglages.{0}.tmp" -f [guid]::NewGuid().ToString("N"))
+  $verrou = $null
+  try {
+    $verrou = Verrouiller-Sauvegarde
+    $contenu = Lire-ContenuSauvegarde
+    $origine = $d.PSObject.Properties["ContenuLu"]
+    if (($origine -and $origine.Value -cne $contenu) -or (-not $origine -and $null -ne $contenu)) {
+      throw "La sauvegarde a changé depuis sa lecture. Relance l'opération pour repartir de la version actuelle."
+    }
+    $donnees = [ordered]@{ Version = $d.Version; Creee = $d.Creee; Registre = $d.Registre; Services = $d.Services; Speciaux = $d.Speciaux; Dns = $d.Dns }
+    $json = ConvertTo-Json -InputObject $donnees -Depth 6 -ErrorAction Stop
+    # Garder la version précédente dans le .bak même si aucune donnée n'a changé.
+    if ($contenu -ceq $json) { return }
+    [IO.File]::WriteAllText($temporaire, $json, (New-Object Text.UTF8Encoding $false))
+    if ($null -ne $contenu) {
+      # File.Replace effectue le remplacement sur le même volume en une opération et garde l'ancienne version.
+      [IO.File]::Replace($temporaire, $script:FichierSauvegarde, "$script:FichierSauvegarde.bak", $true)
+    } else {
+      [IO.File]::Move($temporaire, $script:FichierSauvegarde)
+    }
+    if ($origine) { $origine.Value = $json }
+    else { Add-Member -InputObject $d -NotePropertyName ContenuLu -NotePropertyValue $json }
+  } catch {
+    Write-Host " - ÉCHEC : impossible d'écrire la sauvegarde sans risque ($($_.Exception.Message)). L'ancienne version a été conservée." -ForegroundColor Red
+    throw
+  } finally {
+    if ($verrou) { $verrou.Dispose() }
+    if (Test-Path -LiteralPath $temporaire) { Remove-Item -LiteralPath $temporaire -Force -ErrorAction SilentlyContinue }
+  }
 }
 function Sauvegarde-Vide { $d = Lire-Sauvegarde; return -not ($d.Registre.Count + $d.Services.Count + $d.Speciaux.Count + $d.Dns.Count) }
 
@@ -165,7 +249,23 @@ function Retenir-Special($nom, $valeur, $d = $null) {
 }
 function Retenir-Service($nom, $d = $null) {
   $ecrire = -not $d; if (-not $d) { $d = Lire-Sauvegarde }
-  $n = 0; if (-not $d.Services.Contains($nom)) { $sv = Get-Service $nom -ErrorAction SilentlyContinue; if ($sv) { $d.Services[$nom] = "$($sv.StartType)"; $n = 1 } }
+  $n = 0
+  if (-not $d.Services.Contains($nom)) {
+    $sv = Get-Service -Name $nom -ErrorAction SilentlyContinue
+    if ($sv) {
+      $demarrage = "$($sv.StartType)"
+      if ($demarrage -eq "Automatic") {
+        $differe = Lire-ValeurReg "HKLM\SYSTEM\CurrentControlSet\Services\$nom|DelayedAutoStart"
+        if ($differe.Existe -and $differe.Valeur -eq 1) { $demarrage = "AutomaticDelayedStart" }
+      }
+      $etat = "$($sv.Status)"
+      if ($etat -notin @("Running", "Stopped", "Paused")) {
+        throw "Service $nom en transition ($etat). Réessaie après stabilisation."
+      }
+      $d.Services[$nom] = [ordered]@{ Demarrage = $demarrage; Etat = $etat }
+      $n = 1
+    }
+  }
   if ($ecrire) { Ecrire-Sauvegarde $d }
   return $n
 }
@@ -217,11 +317,12 @@ function Lister-ExeJeux {
 # Sauvegarde les originaux des éléments demandés (clés du catalogue)
 function Sauvegarder-Elements([string[]]$elements) {
   $d = Lire-Sauvegarde; $n = 0
-  foreach ($e in @($elements + "restauration")) {
+  foreach ($e in @($elements) + "restauration") {
+    if (-not $e) { continue }
     $c = $script:CatalogueReglages[$e]; if (-not $c) { continue }
     if ($c.Registre) { $n += Retenir-Registre $c.Registre $d }
     if ($c.Dynamique -eq "gpujeux") { $ids = @(Lister-ExeJeux | ForEach-Object { "HKCU\Software\Microsoft\DirectX\UserGpuPreferences|$_" }); if ($ids.Count) { $n += Retenir-Registre $ids $d } }
-    foreach ($s in @($c.Services)) { if ($s -and -not $d.Services.Contains($s)) { $sv = Get-Service $s; if ($sv) { $d.Services[$s] = "$($sv.StartType)"; $n++ } } }
+    foreach ($s in @($c.Services)) { if ($s) { $n += Retenir-Service $s $d } }
     foreach ($sp in @($c.Speciaux + $c.Special)) { if ($sp -and -not $d.Speciaux.Contains($sp)) { $v = Lire-Special $sp; if ($null -ne $v) { $d.Speciaux[$sp] = $v; $n++ } } }
   }
   Ecrire-Sauvegarde $d
@@ -268,29 +369,67 @@ function Resume-Sauvegarde {
     $txt = if ($e.Existe) { "= " + $(if ($e.Valeur -is [array]) { $e.Valeur -join ';' } else { "$($e.Valeur)" }) } else { "(supprimée, absente à l'origine)" }
     [void]$l.Add("Registre : $(Split-Path $chemin -Leaf)\$nom $txt")
   }
-  foreach ($k in $d.Services.Keys) { [void]$l.Add("Service $k : démarrage $($d.Services[$k])") }
+  foreach ($k in $d.Services.Keys) {
+    $sv = $d.Services[$k]
+    if ($sv -is [string]) { [void]$l.Add("Service $k : démarrage $sv (état non enregistré par l'ancienne version)") }
+    else { [void]$l.Add("Service $k : démarrage $($sv.Demarrage), état $($sv.Etat)") }
+  }
   foreach ($k in $d.Speciaux.Keys) {
     $v = $d.Speciaux[$k]
     [void]$l.Add($(switch -Wildcard ($k) { "alimentation" { "Plan d'alimentation d'origine ($v)" } "hibernation" { "Hibernation : $(if ($v) { 'activée' } else { 'désactivée' })" } "trim" { "TRIM (DisableDeleteNotify = $v)" }
       "modealim" { "Mode d'alimentation Windows 11 ($v)" } "tachedefrag" { "Tâche « Optimiser les lecteurs » : $(if ($v -eq 'Disabled') { 'désactivée' } else { 'activée' })" }
       "mmagent" { "Compression de la mémoire : $(if ([int]$v) { 'activée' } else { 'désactivée' })" } "tache:*" { "Tâche planifiée $($k.Substring(6)) : $(if ($v -eq 'Disabled') { 'désactivée' } else { 'activée' })" }
+      "pagefile-auto" { "Gestion automatique du fichier d'échange : $(if ($v) { 'activée' } else { 'désactivée' })" }
       "bcd:*" { "Démarrage (bcdedit) $($k.Substring(4)) = $v" } default { "$k = $v" } }))
   }
   foreach ($k in $d.Dns.Keys) { $e = $d.Dns[$k]; [void]$l.Add("DNS de « $($e.Nom) » : $(if ("$($e.IPv4)$($e.IPv6)".Trim()) { "$($e.IPv4) $($e.IPv6)".Trim() } else { 'automatique (FAI)' })") }
   return $l
 }
 
-# v5.11 : valeur protégée par Windows (pilote UCPD, Windows 11 24H2+) : écriture refusée même en administrateur
-function Est-Protege($ex) { for ($e = $ex; $e; $e = $e.InnerException) { if ($e -is [System.UnauthorizedAccessException] -or $e -is [System.Security.SecurityException]) { return $true } }; return $false }
 function Etat-Identique($a, $b) {
   if (-not $a -or -not $b) { return $false }
   if (-not $a.Existe -and -not $b.Existe) { return $true }
   if ([bool]$a.Existe -ne [bool]$b.Existe -or "$($a.Type)" -ne "$($b.Type)") { return $false }
-  return ((@($a.Valeur) -join "`n") -eq (@($b.Valeur) -join "`n"))
+  $valeursA = @($a.Valeur); $valeursB = @($b.Valeur)
+  if ($valeursA.Count -ne $valeursB.Count) { return $false }
+  for ($i = 0; $i -lt $valeursA.Count; $i++) {
+    if ([string]$valeursA[$i] -cne [string]$valeursB[$i]) { return $false }
+  }
+  return $true
+}
+function Regler-DemarrageService($nom, $type) {
+  if ($type -in @("Automatic", "AutomaticDelayedStart")) {
+    $mode = if ($type -eq "AutomaticDelayedStart") { "delayed-auto" } else { "auto" }
+    $global:LASTEXITCODE = 1
+    & sc.exe config $nom start= $mode 2>&1 | Out-Null
+    if ($global:LASTEXITCODE -ne 0) { throw "type de démarrage $type non restauré (code $global:LASTEXITCODE)" }
+  } else {
+    Set-Service -Name $nom -StartupType $type -ErrorAction Stop
+  }
 }
 # Restaure tout, puis vide la sauvegarde (un nouveau passage repart de l'état restauré)
 function Restaurer-Tout {
-  $d = Lire-Sauvegarde; $ok = 0; $ko = 0; $ign = 0
+  $verrou = Verrouiller-Sauvegarde
+  try { Restaurer-ReglagesSauvegardes }
+  finally { $verrou.Dispose() }
+}
+
+function Restaurer-ReglagesSauvegardes {
+  $d = Lire-Sauvegarde; $ok = 0; $ko = 0
+  if ($null -eq $d.PSObject.Properties["ContenuLu"].Value) { return @{ Ok = 0; Ko = 0 } }
+  # WMI peut modifier PagingFiles. Remettre le mode avant les valeurs du registre.
+  if ($d.Speciaux.Contains("pagefile-auto")) {
+    try {
+      $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+      $mode = $d.Speciaux["pagefile-auto"]
+      if ($cs.AutomaticManagedPagefile -ne $mode) {
+        Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $mode } -ErrorAction Stop
+      }
+      $ok++
+    } catch {
+      $ko++; Write-Host " - Échec de restauration du mode du fichier d'échange : $($_.Exception.Message)" -ForegroundColor Red
+    }
+  }
   foreach ($k in $d.Registre.Keys) {
     $orig = $d.Registre[$k]
     # v5.11 : déjà à la valeur d'origine (ex. réglage protégé jamais modifié) : rien à écrire
@@ -298,25 +437,66 @@ function Restaurer-Tout {
     if ($deja) { $ok++; continue }
     try { Ecrire-ValeurReg $k $orig; $ok++ }
     catch {
-      if (Est-Protege $_.Exception) { $ign++; Write-Host " - ignoré (protégé par Windows) : $k" -ForegroundColor DarkGray }
-      else { $ko++; Write-Host " - Échec registre $k : $($_.Exception.Message)" -ForegroundColor Red }
+      $ko++
+      Write-Host " - Échec registre $k : $($_.Exception.Message)" -ForegroundColor Red
     }
   }
   foreach ($s in $d.Services.Keys) {
-    try { Set-Service $s -StartupType $d.Services[$s] -ErrorAction Stop; if ($d.Services[$s] -ne "Disabled") { Start-Service $s }; $ok++ } catch { $ko++; Write-Host " - Échec service $s" -ForegroundColor Red }
+    try {
+      $sauve = $d.Services[$s]
+      # Version 1 : l'état d'origine est inconnu, donc on remet seulement le type de démarrage sans démarrer ni arrêter.
+      if ($sauve -is [string]) {
+        Regler-DemarrageService $s $sauve
+      } else {
+        $demarrage = "$($sauve.Demarrage)"; $etat = "$($sauve.Etat)"
+        if (-not $demarrage -or $etat -notin @("Running", "Stopped", "Paused")) { throw "état sauvegardé invalide" }
+        $actuel = [string](Get-Service -Name $s -ErrorAction Stop).Status
+        if ($actuel -notin @("Running", "Stopped", "Paused")) { throw "service en transition ($actuel), réessaie après stabilisation" }
+        if ($etat -eq "Stopped" -and $actuel -ne "Stopped") {
+          Stop-Service -Name $s -ErrorAction Stop
+        } elseif ($etat -ne "Stopped" -and $actuel -ne $etat) {
+          if ($actuel -eq "Stopped") {
+            # Un service désactivé doit être temporairement démarrable.
+            Regler-DemarrageService $s $(if ($demarrage -eq "Disabled") { "Manual" } else { $demarrage })
+            Start-Service -Name $s -ErrorAction Stop
+          } elseif ($actuel -eq "Paused") {
+            Resume-Service -Name $s -ErrorAction Stop
+          }
+          if ($etat -eq "Paused") { Suspend-Service -Name $s -ErrorAction Stop }
+        }
+        Regler-DemarrageService $s $demarrage
+      }
+      $ok++
+    } catch { $ko++; Write-Host " - Échec service $s : $($_.Exception.Message)" -ForegroundColor Red }
   }
   foreach ($k in $d.Speciaux.Keys) {
     $v = $d.Speciaux[$k]
     switch ($k) {
       "alimentation" {
-        powercfg -setactive $v 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0) { $ok++ } else { $ko++; Write-Host " - Échec : plan d'alimentation $v introuvable." -ForegroundColor Red }
-        # v5.6 : supprime le plan « Performances élevées » que l'appli avait dû recréer (repéré par son GUID, jamais par son nom)
-        $fc = Join-Path (Split-Path $script:FichierSauvegarde) "plan-cree.txt"
-        if (Test-Path $fc) {
-          $g = "$(Get-Content $fc -Raw)".Trim()
-          if ($g -match '^[0-9a-fA-F\-]{36}$' -and $g -ne "$v" -and "$(powercfg /getactivescheme)" -notmatch [regex]::Escape($g)) { powercfg -delete $g 2>&1 | Out-Null }
-          Remove-Item $fc -Force
+        try {
+          $global:LASTEXITCODE = 1
+          powercfg -setactive $v 2>&1 | Out-Null
+          if ($global:LASTEXITCODE -ne 0) { throw "plan d'origine $v non réactivé" }
+          $fc = Join-Path (Split-Path $script:FichierSauvegarde) "plan-cree.txt"
+          if (Test-Path -LiteralPath $fc -ErrorAction Stop) {
+            $g = (Get-Content -LiteralPath $fc -Raw -ErrorAction Stop).Trim()
+            $guidPlan = [guid]::Empty
+            if (-not [guid]::TryParseExact($g, "D", [ref]$guidPlan)) { throw "identifiant du plan créé illisible" }
+            if ($g -ne "$v") {
+              $global:LASTEXITCODE = 1
+              $plans = "$(powercfg /list)"
+              if ($global:LASTEXITCODE -ne 0) { throw "liste des plans indisponible" }
+              if ($plans -match [regex]::Escape($g)) {
+                $global:LASTEXITCODE = 1
+                powercfg -delete $g 2>&1 | Out-Null
+                if ($global:LASTEXITCODE -ne 0) { throw "suppression du plan créé $g refusée" }
+              }
+            }
+            Remove-Item -LiteralPath $fc -Force -ErrorAction Stop
+          }
+          $ok++
+        } catch {
+          $ko++; Write-Host " - Échec restauration de l'alimentation : $($_.Exception.Message)" -ForegroundColor Red
         }
       }
       "hibernation"  {
@@ -359,22 +539,32 @@ function Restaurer-Tout {
     if ($r4 -and $r6) { $ok++ } else { $ko++; Write-Host " - Échec DNS sur « $($e.Nom) » (IPv4 : $(if ($r4) { 'OK' } else { 'échec' }), IPv6 : $(if ($r6) { 'OK' } else { 'échec' }))." -ForegroundColor Red }
   }
   if ($d.Dns.Count) { Clear-DnsClientCache }
-  if (-not $ko) { Remove-Item $script:FichierSauvegarde -Force }
+  if (-not $ko) {
+    try { Remove-Item -LiteralPath $script:FichierSauvegarde -Force -ErrorAction Stop }
+    catch { $ko++; Write-Host " - Échec de clôture de la sauvegarde : $($_.Exception.Message)" -ForegroundColor Red }
+  }
   else { Write-Host " - $ko élément(s) non restauré(s) : la sauvegarde est conservée." -ForegroundColor Yellow }
-  return @{ Ok = $ok; Ko = $ko; Ignores = $ign }
+  return @{ Ok = $ok; Ko = $ko }
 }
 
 # --- Exécution directe ---
 if ($MyInvocation.InvocationName -ne '.') {
-  if ($Sauvegarder) {
-    Write-Host "==> Sauvegarde des réglages d'origine (pour « Tout annuler »)"
-    $n = Sauvegarder-Elements @($Elements -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    if (-not (Test-Path $script:FichierSauvegarde)) { Write-Host " - ÉCHEC : impossible d'écrire $script:FichierSauvegarde." -ForegroundColor Red; exit 1 }
-    Write-Host " - $n nouvelle(s) valeur(s) d'origine retenue(s) dans $script:FichierSauvegarde (les originaux déjà retenus ne sont jamais écrasés)."
-  }
-  if ($Restaurer) {
-    Write-Host "==> Restauration des réglages d'origine"
-    if (Sauvegarde-Vide) { Write-Host " - Rien à restaurer (aucune sauvegarde)." }
-    else { $r = Restaurer-Tout; Write-Host " - $($r.Ok) réglage(s) restauré(s), $($r.Ko) échec(s)$(if ($r.Ignores) { ", $($r.Ignores) ignoré(s) (protégés par Windows)" }). Redémarre le PC pour tout appliquer."; if ($r.Ko) { exit 1 } }
+  try {
+    if ($Sauvegarder) {
+      Write-Host "==> Sauvegarde des réglages d'origine (pour « Tout annuler »)"
+      $n = Sauvegarder-Elements @($Elements -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+      if (-not (Test-Path $script:FichierSauvegarde)) { Write-Host " - ÉCHEC : impossible d'écrire $script:FichierSauvegarde." -ForegroundColor Red; exit 1 }
+      Write-Host " - $n nouvelle(s) valeur(s) d'origine retenue(s) dans $script:FichierSauvegarde (les originaux déjà retenus ne sont jamais écrasés)."
+    }
+    if ($Restaurer) {
+      Write-Host "==> Restauration des réglages d'origine"
+      if (Sauvegarde-Vide) { Write-Host " - Rien à restaurer (aucune sauvegarde)." }
+      else { $r = Restaurer-Tout; Write-Host " - $($r.Ok) réglage(s) restauré(s), $($r.Ko) échec(s)."; if ($r.Ko) { exit 1 } }
+    }
+  } catch {
+    Write-Host " - Arrêt : $($_.Exception.Message)" -ForegroundColor Red
+    # Avec SilentlyContinue, powershell.exe -File peut terminer à 0 malgré un throw non géré.
+    $ErrorActionPreference = "Stop"
+    throw
   }
 }

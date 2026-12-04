@@ -1,12 +1,16 @@
-param([switch]$TestAuto)
+﻿param([switch]$TestAuto, [switch]$VerifierInterface)
+if ($VerifierInterface) {
+  $TestAuto = $false
+  try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
+}
 # =====================================================================
-#  LUKZYR OPTIMISATION v0.1 bêta (version interne 5.17)  -  Tableau de bord
+#  LUKZYR OPTIMISATION v0.2 bêta (build 6.11) - Tableau de bord
 #  Détecte le matériel, propose les pilotes officiels, nettoie et optimise
 #  -TestAuto : (tests uniquement) active tout et applique sans confirmation
 # =====================================================================
-$VersionApp = "0.1"          # version publique (comparée au version.json des mises à jour)
-$VersionBeta = $true         # v0.1 bêta = version interne 5.17
-$VersionInterne = "5.17"   # comparé comme [version] : 5.17 > 5.16 > 5.15 > 5.14 > 5.13 > 5.12 > 5.11 > 5.10
+$VersionApp = "0.2"          # version publique (comparée au version.json des mises à jour)
+$VersionBeta = $true
+$VersionInterne = "6.11"
 # Mise à jour automatique : adresse d'un fichier version.json (voir LISEZ-MOI).
 # Vide = pas de serveur. Peut aussi être réglée dans C:\ProgramData\Lukzyr\config.json : { "urlMiseAJour": "https://..." }
 # v5.7 : le dépôt officiel (avant : adresse vide => « Aucun serveur de mise à jour configuré », rien n'était vérifié)
@@ -28,14 +32,14 @@ function Noter-Plantage($texte) {
 #        et affiché (raccourci) dans le message, pour savoir enfin POURQUOI ça plante
 function Plantage-Demarrage($texte, $details) {
   $infos = ""
-  try { $infos = "PowerShell $($PSVersionTable.PSVersion) | CLR $($PSVersionTable.CLRVersion) | " + $(if ([Environment]::Is64BitProcess) { "64 bits" } else { "32 bits" }) + " | Windows $([Environment]::OSVersion.Version) | LuKZyR Optimisation v0.1 bêta (build $VersionInterne)" } catch {}
+  try { $infos = "PowerShell $($PSVersionTable.PSVersion) | CLR $($PSVersionTable.CLRVersion) | " + $(if ([Environment]::Is64BitProcess) { "64 bits" } else { "32 bits" }) + " | Windows $([Environment]::OSVersion.Version) | LuKZyR Optimisation v$VersionApp bêta (build $VersionInterne)" } catch {}
   $journal = $texte
   if ($details) { $journal += "`r`n--- Détail de l'erreur ---`r`n" + (($details -split "`r?`n") -join "`r`n") }
   if ($infos) { $journal += "`r`n--- Système ---`r`n" + $infos }
   $journal += "`r`nSignale le bug sur Discord : $UrlDiscord (joins ce fichier)"
   Noter-Plantage $journal
   try { Fermer-Chargement } catch {}
-  if (-not $env:LK_TEST) {
+  if (-not $env:LK_TEST -and -not $VerifierInterface) {
     $court = ""
     if ($details) { $court = [string]$details; if ($court.Length -gt 1200) { $court = $court.Substring(0, 1200) + " [...]" }; $court = "`n`nErreur :`n" + $court }
     try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show(("LuKZyR Optimisation n'a pas pu démarrer :`n`n" + $texte + $court + "`n`nDétails complets : " + $script:fichierPlantage + "`n`nSignale le bug sur Discord : " + $UrlDiscord + " (joins ce fichier)"), "LuKZyR Optimisation", "OK", "Error") } catch {}
@@ -48,7 +52,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 # v5.10 : une erreur dans l'interface (dessin d'un contrôle...) ne doit plus afficher la boîte « exception non gérée »
 #         de WinForms : mode « capturer » réglé AVANT la 1re fenêtre ; le gestionnaire (LkSafe) est branché après la compilation
 try { [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException) } catch {}
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+if (-not $VerifierInterface -and -not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     # v5.6 : UAC refusé = message clair (avant : rien ne se passait)
     $extra = if ($TestAuto) { " -TestAuto" } else { "" }
     try { $pr = Start-Process powershell "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`"$extra" -Verb RunAs -PassThru -ErrorAction Stop }
@@ -65,29 +69,15 @@ Demarrer-Chargement (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) $Ve
 #        (en v5.7/5.8, l'avertissement CS1690 sur LkHero.Fill bloquait toute l'interface au démarrage).
 #        Les vraies erreurs sont gardées (-ErrorVariable / catch) et écrites dans plantage-demarrage.txt.
 $erreursCompil = @(); $exceptionCompil = $null
-# v5.15 : la détection du matériel (WMI, disques) part TOUT DE SUITE dans un fil séparé, en même temps que la
-#         préparation de l'interface ; elle était faite ensuite, l'une après l'autre (1 à 3 s de plus au démarrage).
-$script:preLecture = $null; $script:preRes = $null
+$lecturesDemarrage = @()
+$chronoMateriel = [Diagnostics.Stopwatch]::StartNew()
+. (Join-Path (Split-Path -Parent $PSCommandPath) "Detection-Materiel.ps1")
 if (-not $env:LK_SIMU_RAPIDE) {
-  try {
-    $rsPre = [runspacefactory]::CreateRunspace(); $rsPre.Open()
-    $psPre = [powershell]::Create(); $psPre.Runspace = $rsPre
-    [void]$psPre.AddScript({
-      $r = @{}
-      function L($k, [scriptblock]$c) { try { $ErrorActionPreference = "Stop"; $r[$k] = @{ Ok = $true; V = @(& $c) } } catch { $r[$k] = @{ Ok = $false; E = "$($_.Exception.Message)" } } }
-      L "processeur" { Get-CimInstance Win32_Processor | Select-Object -First 1 }
-      L "carte graphique" { Get-CimInstance Win32_VideoController }
-      L "carte mère" { Get-CimInstance Win32_BaseBoard }
-      L "BIOS" { Get-CimInstance Win32_BIOS }
-      L "mémoire" { Get-CimInstance Win32_PhysicalMemory }
-      L "Windows" { Get-CimInstance Win32_OperatingSystem }
-      L "disques" { Get-PhysicalDisk }
-      L "PC" { Get-CimInstance Win32_ComputerSystem | Select-Object -First 1 }
-      , $r
-    })
-    $script:preLecture = @{ PS = $psPre; H = $psPre.BeginInvoke() }
-  } catch { $script:preLecture = $null }
+  $dirMateriel = Split-Path -Parent $PSCommandPath
+  try { $lecturesDemarrage += Demarrer-LectureMateriel $dirMateriel } catch { $erreurLectureMateriel = $_.Exception.Message }
+  try { $lecturesDemarrage += Demarrer-LectureMateriel $dirMateriel -Disques } catch { $erreurLectureDisques = $_.Exception.Message }
 }
+Etape-Chargement 14 20 "Préparation des composants…"
 $swCompil = [Diagnostics.Stopwatch]::StartNew()
 $codeUi = @"
 using System; using System.Drawing; using System.Drawing.Drawing2D; using System.Drawing.Text; using System.Windows.Forms;
@@ -116,7 +106,6 @@ public static class LkSafe {
   public static void Paint(Control c, Exception ex, PaintEventArgs e) {
     Dessins++; Noter("Dessin " + (c == null ? "?" : c.GetType().Name), ex);
     try { if (c != null && e != null) e.Graphics.Clear(LkCard.BackOf(c)); } catch { }
-    try { LkFade f = c as LkFade; if (f != null && f.IsHandleCreated && !f.IsDisposed) f.BeginInvoke((MethodInvoker)delegate { try { f.Stop(); } catch { } }); } catch { }
   }
   public static void Installer(string journal) {
     Journal = journal; if (installe) return; installe = true;
@@ -134,7 +123,7 @@ public static class LkNative {
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   public static bool FenetreExplorateur(string chemin) {
     string c = chemin.TrimEnd('\\'); string nom = System.IO.Path.GetFileName(c); bool ok = false;
     EnumWindows(delegate(IntPtr h, IntPtr l) {
@@ -188,7 +177,11 @@ public static class LkNative {
   public static bool SystemAnimations() { int v = 1; try { if (SystemParametersInfo(0x1042, 0, ref v, 0)) return v != 0; } catch { } return true; }
   public static int RamLoad() { MEMSTAT m = new MEMSTAT(); return GlobalMemoryStatusEx(m) ? (int)m.dwMemoryLoad : -1; }
   // Gèle / dégèle le dessin d'un conteneur (WM_SETREDRAW) : échange de pages en une seule image
-  public static void Redraw(Control c, bool on) { SendMessage(c.Handle, 0x0B, (IntPtr)(on ? 1 : 0), IntPtr.Zero); if (on) c.Refresh(); }
+  public static void Redraw(Control c, bool on) { Redraw(c, on, true); }
+  public static void Redraw(Control c, bool on, bool immediat) {
+    SendMessage(c.Handle, 0x0B, (IntPtr)(on ? 1 : 0), IntPtr.Zero);
+    if (on) { if (immediat) c.Refresh(); else c.Invalidate(true); }
+  }
   public static void Drag(Form f) { ReleaseCapture(); SendMessage(f.Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
   // v5.10 : rectangle utilisable par LinearGradientBrush (largeur et hauteur >= 1, jamais NaN / infini)
   public static float Fini(float v) { return float.IsNaN(v) || float.IsInfinity(v) ? 0f : Math.Max(-100000f, Math.Min(100000f, v)); }
@@ -216,7 +209,7 @@ public static class LkAnim {
   static Timer t; static List<Func<bool>> jobs = new List<Func<bool>>(); static List<Func<bool>> boucles = new List<Func<bool>>();
   public static bool Reduit = false;          // option « Animations réduites » : courtes, sans glissement ni boucle
   static bool pause;
-  public static bool Pause { get { return pause; } set { pause = value; if (!pause && boucles.Count > 0) Demarrer(); } }
+  public static bool Pause { get { return pause; } set { pause = value; ReglerMinuteur(); } }
   public static bool Boucles { get { return On && !Reduit && !Closing; } }
   public static long Images = 0;              // images calculées (mesures de consommation)
   public static bool Actif { get { return t != null && t.Enabled; } }
@@ -228,15 +221,32 @@ public static class LkAnim {
   [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
   [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
   static bool precis; public static int Intervalle = 15;
-  static void Precision(bool on) { if (on == precis) return; try { if (on) timeBeginPeriod(1); else timeEndPeriod(1); precis = on; } catch { } }
-  public static void Regler(int hz) { Intervalle = hz >= 100 ? 10 : (hz >= 50 ? Math.Max(10, 1000 / hz - 1) : 15); if (t != null) t.Interval = Intervalle; }
+  static void Precision(bool on) {
+    if (on == precis) return;
+    try { if (on) precis = timeBeginPeriod(1) == 0; else { timeEndPeriod(1); precis = false; } } catch { }
+  }
+  public static void Regler(int hz) { Intervalle = hz >= 50 ? Math.Max(8, 1000 / hz - 1) : 15; ReglerMinuteur(); }
   // mesure du rythme réel des images (tests et diagnostic) : écart moyen et pire écart entre deux images
   static Stopwatch horloge = Stopwatch.StartNew(); static long derniere = -1; static double somme, pire; static long nbEcarts;
   public static void RazMesure() { somme = 0; pire = 0; nbEcarts = 0; derniere = -1; }
   public static string Mesure() { return nbEcarts == 0 ? "aucune image" : string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} images, ecart moyen {1:0.0} ms ({2:0} images/s), pire {3:0.0} ms", nbEcarts + 1, somme / nbEcarts, 1000.0 / (somme / nbEcarts), pire); }
-  static void Demarrer() { if (t == null) { t = new Timer(); t.Interval = Intervalle; t.Tick += Tick; } if (!t.Enabled) { Precision(true); derniere = -1; t.Start(); } }
-  public static void Add(Func<bool> step) { jobs.Add(step); Demarrer(); }
-  public static void AddLoop(Func<bool> step) { boucles.Add(step); if (!pause) Demarrer(); }
+  internal static long Millisecondes { get { return horloge.ElapsedMilliseconds; } }
+  static void ReglerMinuteur() {
+    bool interaction = jobs.Count != 0;
+    if (!interaction && (pause || boucles.Count == 0)) {
+      if (t != null && t.Enabled) t.Stop();
+      Precision(false); derniere = -1; return;
+    }
+    if (t == null) { t = new Timer(); t.Tick += Tick; }
+    // Les changements de page, de survol et la molette suivent l'écran.
+    // Une simple pulsation conserve une cadence plus lente, sans résolution système supplémentaire.
+    int intervalle = interaction ? Intervalle : 33;
+    if (t.Interval != intervalle) t.Interval = intervalle;
+    Precision(interaction && On && !Reduit && !pause);
+    if (!t.Enabled) { derniere = -1; t.Start(); }
+  }
+  public static void Add(Func<bool> step) { jobs.Add(step); ReglerMinuteur(); }
+  public static void AddLoop(Func<bool> step) { boucles.Add(step); ReglerMinuteur(); }
   static void Run(List<Func<bool>> l) {
     for (int i = l.Count - 1; i >= 0; i--) {
       if (i >= l.Count) continue;
@@ -249,7 +259,7 @@ public static class LkAnim {
     long now = horloge.ElapsedTicks; if (derniere >= 0) { double ms = (now - derniere) * 1000.0 / Stopwatch.Frequency; somme += ms; nbEcarts++; if (ms > pire) pire = ms; } derniere = now;
     Run(jobs);
     if (!pause) Run(boucles);
-    if (jobs.Count == 0 && (boucles.Count == 0 || pause)) { t.Stop(); Precision(false); derniere = -1; }
+    ReglerMinuteur();
   }
   // Apparition échelonnée : les éléments visibles d'une page montent de dy pixels, l'un après l'autre
   static int stTok;
@@ -286,7 +296,7 @@ public static class LkAnim {
     if (!On || ms <= 0) { apply(1f); if (done != null) done(); return; }
     if (Reduit) ms = Math.Min(ms, 120);
     ms = Math.Max(1, (int)(ms * Lent)); Stopwatch sw = Stopwatch.StartNew(); apply(0f);
-    Add(() => { float p = Math.Min(1f, (float)sw.ElapsedMilliseconds / ms); apply(Ease5(p)); if (p >= 1f) { if (done != null) done(); return false; } return true; });
+    Add(() => { float p = !On ? 1f : Math.Min(1f, (float)sw.ElapsedMilliseconds / ms); apply(Ease5(p)); if (p >= 1f) { if (done != null) done(); return false; } return true; });
   }
   public static Color Mix(Color a, Color b, float p) {
     if (float.IsNaN(p) || p <= 0f) return a; if (p >= 1f) return b;   // v5.10 : NaN -> a (avant : exception dans Color.FromArgb)
@@ -295,20 +305,35 @@ public static class LkAnim {
   public static int C255(float v) { return float.IsNaN(v) ? 0 : (int)Math.Max(0f, Math.Min(255f, v)); }
   // Interpolation de 0 à 1 (adoucie) sur ms millisecondes ; apply(p) est appelée à chaque image
   public static void Tween(int ms, Action<float> apply, Action done) {
-    if (!On || ms <= 0) { apply(1f); if (done != null) done(); return; }
-    if (Reduit) ms = Math.Min(ms, 120);
+    Tween(ms, null, apply, done);
+  }
+  public static void Tween(int ms, Func<bool> courant, Action<float> apply, Action done) {
+    if (!On || Pause || ms <= 0) { apply(1f); if (done != null) done(); return; }
+    if (Reduit) ms = Math.Min(ms, 85);
     ms = Math.Max(1, (int)(ms * Lent));
     Stopwatch sw = Stopwatch.StartNew();
     apply(0f);
     Add(() => {
-      float p = Math.Min(1f, (float)sw.ElapsedMilliseconds / ms);
-      apply(Ease(p));
+      if (courant != null && !courant()) return false;
+      float p = !On || Pause || (Reduit && sw.ElapsedMilliseconds >= 85) ? 1f : Math.Min(1f, (float)sw.ElapsedMilliseconds / ms);
+      apply(p >= 1f ? 1f : Ease(p));
       if (p >= 1f) { if (done != null) done(); return false; }
       return true;
     });
   }
   // Fenêtre : apparition / disparition en fondu
-  public static void FadeIn(Form f, int ms) { if (!On) { f.Opacity = 1; return; } Tween(ms, p => { try { f.Opacity = Math.Max(0.01, p); } catch { } }, () => { try { f.Opacity = 1; } catch { } }); }
+  public static void FadeIn(Form f, int ms) { FadeIn(f, ms, null); }
+  public static void FadeIn(Form f, int ms, Action termine) {
+    double depart = Math.Min(1, Math.Max(0.86, f.Opacity));
+    Action notifier = termine == null ? null : (Action)(() => {
+      if (!f.IsDisposed && !Closing) f.BeginInvoke(termine);
+    });
+    Tween(Reduit ? 0 : ms, () => !f.IsDisposed, p => {
+      if (f.IsDisposed || Closing) return;
+      double opacite = depart + (1 - depart) * p;
+      try { if (Math.Abs(f.Opacity - opacite) >= 0.004 || p >= 1f) f.Opacity = opacite; } catch { }
+    }, notifier);
+  }
   public static void FadeClose(Form f, int ms) {
     Closing = true;
     if (!On) { f.Close(); return; }
@@ -324,12 +349,24 @@ public static class LkAnim {
   }
   // v5.15 : un seul fondu de texte à la fois par contrôle (avant : en changeant vite de page, deux fondus se battaient
   // sur le même titre = scintillement) ; la couleur n'est réécrite que si elle change (moins de repeints)
+  static int prochainFondu;
   static Dictionary<Control, int> foreTok = new Dictionary<Control, int>();
   public static void FadeFore(Control c, Color from, Color to, int ms) {
     if (c == null) return;
-    int n; foreTok.TryGetValue(c, out n); int my = n + 1; foreTok[c] = my;
-    Tween(ms, p => {
-      int cur; if (!foreTok.TryGetValue(c, out cur) || cur != my) return;
+    if (foreTok.ContainsKey(c)) from = c.ForeColor;
+    if (c.IsDisposed || !c.IsHandleCreated || !c.Visible || ms <= 0 || from.ToArgb() == to.ToArgb()) {
+      foreTok.Remove(c);
+      if (!c.IsDisposed && c.ForeColor.ToArgb() != to.ToArgb()) c.ForeColor = to;
+      return;
+    }
+    int my = ++prochainFondu; foreTok[c] = my;
+    Tween(ms, () => {
+      int cur;
+      if (!foreTok.TryGetValue(c, out cur) || cur != my) return false;
+      if (!c.IsDisposed) return true;
+      foreTok.Remove(c);
+      return false;
+    }, p => {
       if (c.IsDisposed) { foreTok.Remove(c); return; }
       Color k = Mix(from, to, p); if (c.ForeColor.ToArgb() != k.ToArgb()) c.ForeColor = k;
       if (p >= 1f) foreTok.Remove(c);
@@ -412,8 +449,8 @@ public class LkCard : Panel {
   void Retarget(Color from) {
     Color to = Target; int my = ++tok;
     float h0 = hp, h1 = hover ? 1f : 0f;
-    if (Instant || !IsHandleCreated || !Visible) { shown = to; hp = h1; Sync(); return; }
-    LkAnim.Tween(160, p => { if (my != tok) return; shown = LkAnim.Mix(from, to, p); hp = h0 + (h1 - h0) * p; Sync(); }, null);
+    if (Instant || !IsHandleCreated || !Visible || (from.ToArgb() == to.ToArgb() && h0 == h1)) { shown = to; hp = h1; Sync(); return; }
+    LkAnim.Tween(160, () => my == tok && !IsDisposed, p => { shown = LkAnim.Mix(from, to, p); hp = h0 + (h1 - h0) * p; Sync(); }, null);
   }
   // v5.15 : les enfants ne sont touchés que si la couleur de fond change vraiment (avant : à chaque image,
   // même quand seule la bordure glissait -> tous les textes de la carte repeints 60 fois par seconde)
@@ -440,27 +477,63 @@ public class LkCard : Panel {
   }
 }
 
-// Interrupteur style iOS
-public class LkToggle : Control {
-  bool on; float pos; int tok; public Color OnColor = Color.FromArgb(140, 82, 255); public Color OffColor = Color.FromArgb(51, 51, 74);
+public class LkActionControl : Control {
+  protected LkActionControl() { SetStyle(ControlStyles.Selectable, true); TabStop = true; }
+  static bool EstActivation(Keys touche) { return touche == Keys.Space || touche == Keys.Enter; }
+  protected override bool IsInputKey(Keys touche) { return EstActivation(touche) || base.IsInputKey(touche); }
+  protected override void OnKeyDown(KeyEventArgs e) {
+    if (EstActivation(e.KeyData)) e.Handled = true;
+    base.OnKeyDown(e);
+  }
+  protected override void OnKeyUp(KeyEventArgs e) {
+    if (Enabled && EstActivation(e.KeyData)) { e.Handled = true; OnClick(EventArgs.Empty); }
+    base.OnKeyUp(e);
+  }
+  protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+  protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+  protected void PeindreFocus(Graphics g, float radius) {
+    if (!Focused || !ShowFocusCues || Width < 7 || Height < 7) return;
+    Color ink = LkBadge.Light ? Color.FromArgb(79, 46, 176) : Color.FromArgb(210, 198, 255);
+    using (GraphicsPath p = LkNative.Round(new RectangleF(1.5f, 1.5f, Width - 4, Height - 4), radius))
+    using (Pen pen = new Pen(ink, 1.5f)) g.DrawPath(pen, p);
+  }
+}
+
+// Interrupteur avec coche d'état et rendu désactivé distinct.
+public class LkToggle : LkActionControl {
+  bool on; float pos; int tok; public Color OnColor = Color.FromArgb(112, 74, 220); public Color OffColor = Color.FromArgb(56, 59, 79);
   public event EventHandler CheckedChanged;
-  public LkToggle() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true); Cursor = Cursors.Hand; }
+  public LkToggle() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true); Cursor = Cursors.Hand; AccessibleRole = AccessibleRole.CheckButton; }
   public bool Checked { get { return on; } set { if (on == value) return; on = value; Glisse(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); } }
   // Le bouton rond glisse et la couleur passe progressivement du gris au violet
   void Glisse() {
     float from = pos, to = on ? 1f : 0f; int my = ++tok;
     if (!IsHandleCreated || !Visible) { pos = to; Invalidate(); return; }
-    LkAnim.Tween(170, p => { if (my != tok) return; pos = from + (to - from) * p; Invalidate(); }, null);
+    LkAnim.Tween(LkAnim.Reduit ? 0 : 125, () => my == tok && !IsDisposed, p => { pos = from + (to - from) * p; Invalidate(); }, null);
   }
   protected override void OnClick(EventArgs e) { Checked = !Checked; base.OnClick(e); }
+  protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
   protected override void OnPaintBackground(PaintEventArgs e) { try { e.Graphics.Clear(LkCard.BackOf(this)); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }
   protected override void OnPaint(PaintEventArgs e) { try { PeindreLk(e); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }   // v5.10
   void PeindreLk(PaintEventArgs e) {
     Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
     float h = Height - 1, w = Width - 1;
-    using (GraphicsPath p = LkNative.Round(new RectangleF(0, 0, w, h), h / 2)) using (SolidBrush b = new SolidBrush(LkAnim.Mix(OffColor, OnColor, pos))) g.FillPath(b, p);
+    Color piste = LkAnim.Mix(OffColor, OnColor, pos);
+    if (!Enabled) piste = LkAnim.Mix(piste, LkCard.BackOf(this), 0.62f);
+    using (GraphicsPath p = LkNative.Round(new RectangleF(0, 0, w, h), h / 2)) {
+      using (SolidBrush b = new SolidBrush(piste)) g.FillPath(b, p);
+      using (Pen pen = new Pen(LkAnim.Mix(piste, LkBadge.Light ? Color.Black : Color.White, Enabled ? 0.18f : 0.08f))) g.DrawPath(pen, p);
+    }
     float m = h * 0.125f, k = h - 2 * m; float x = m + (w - 2 * m - k) * pos;
-    using (SolidBrush b = new SolidBrush(Color.White)) g.FillEllipse(b, x, m, k, k);
+    Color repos = LkBadge.Light ? Color.FromArgb(250, 250, 255) : Color.FromArgb(208, 214, 233);
+    Color pouce = LkAnim.Mix(repos, Color.White, pos);
+    if (!Enabled) pouce = LkAnim.Mix(pouce, piste, 0.46f);
+    using (SolidBrush b = new SolidBrush(pouce)) g.FillEllipse(b, x, m, k, k);
+    if (pos > 0.75f) {
+      float ico = k * 0.62f;
+      LkIcons.Draw(g, "check", new RectangleF(x + (k - ico) / 2, m + (k - ico) / 2, ico, ico), Enabled ? Color.FromArgb(83, 49, 172) : piste, 3f);
+    }
+    PeindreFocus(g, h / 2);
   }
 }
 
@@ -476,7 +549,7 @@ public class LkBar : Control {
     if (!IsHandleCreated || !Visible) { shown = to; Invalidate(); return; }
     // v5.5 : petits écarts (jauges du tableau de bord) = mise à jour directe, sans animation
     if (Math.Abs(to - from) < 4f) { ++tok; shown = to; Invalidate(); return; }
-    LkAnim.Tween(450, p => { if (my != tok) return; shown = from + (to - from) * p; Invalidate(); }, null);
+    LkAnim.Tween(220, () => my == tok && !IsDisposed, p => { shown = from + (to - from) * p; Invalidate(); }, null);
   } }
   // Mode « en cours » : un reflet lumineux balaie la barre en boucle
   public bool Busy { get { return busy; } set {
@@ -484,10 +557,10 @@ public class LkBar : Control {
     Lancer();
   } }
   // v5.5 : la boucle ne tourne que si la barre est réellement affichée (page cachée ou barre retirée = arrêt)
-  bool boucle; Stopwatch swB = Stopwatch.StartNew();
+  bool boucle;
   void Lancer() {
     if (boucle || !busy || !LkAnim.Boucles || IsDisposed || Parent == null || !Visible) return; boucle = true;
-    LkAnim.AddLoop(() => { if (!busy || IsDisposed || Parent == null || !Visible) { boucle = false; Invalidate(); return false; } phase = (swB.ElapsedMilliseconds % 1400) / 1400f; Invalidate(); return true; });
+    LkAnim.AddLoop(() => { if (!LkAnim.Boucles || !busy || IsDisposed || Parent == null || !Visible) { boucle = false; Invalidate(); return false; } phase = (LkAnim.Millisecondes % 1400) / 1400f; Invalidate(); return true; });
   }
   protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); Lancer(); }
   protected override void OnParentChanged(EventArgs e) { base.OnParentChanged(e); Lancer(); }
@@ -498,7 +571,7 @@ public class LkBar : Control {
     using (GraphicsPath p = LkNative.Round(new RectangleF(0, 0, Width - 1, Height - 1), r)) using (SolidBrush b = new SolidBrush(Track)) g.FillPath(b, p);
     float w = (Width - 1) * shown / 100f;
     if (w >= 1) { if (w < Height) w = Height; using (GraphicsPath p = LkNative.Round(new RectangleF(0, 0, w, Height - 1), r)) using (Brush b = Fill2.IsEmpty ? (Brush)new SolidBrush(Fill) : new LinearGradientBrush(LkNative.R1(new RectangleF(-1, 0, Width + 2, Height)), Fill2, Fill, 0f)) g.FillPath(b, p); }
-    if (busy && LkAnim.On) {
+    if (busy && LkAnim.Boucles) {
       float sw = (Width - 1) * 0.22f, x = -sw + (Width - 1 + sw) * phase;
       using (GraphicsPath clip = LkNative.Round(new RectangleF(0, 0, Width - 1, Height - 1), r)) {
         g.SetClip(clip);
@@ -513,16 +586,21 @@ public class LkBar : Control {
 }
 
 // Bouton arrondi
-public class LkButton : Control {
+public class LkButton : LkActionControl {
   public Color Fill = Color.FromArgb(140, 82, 255), HoverFill = Color.FromArgb(124, 66, 240), DisabledFill = Color.FromArgb(60, 50, 90); public int Radius = 10;
   public Color Fill2 = Color.Empty;   // v5.7 : si défini, dégradé Fill2 (gauche) -> Fill (droite)
+  public Color Border = Color.Empty;
   public string Icon = null;
   float h; int tok; bool pressed; bool busy; float pulse; int dots;
-  public LkButton() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); Cursor = Cursors.Hand; ForeColor = Color.White; }
+  public LkButton() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); Cursor = Cursors.Hand; ForeColor = Color.White; AccessibleRole = AccessibleRole.PushButton; }
   // Survol : la couleur glisse en douceur
-  void Survol(float to) { float from = h; int my = ++tok; LkAnim.Tween(130, p => { if (my != tok) return; h = from + (to - from) * p; Invalidate(); }, null); }
+  void Survol(float to) {
+    float from = h; int my = ++tok;
+    if (from == to) return;
+    LkAnim.Tween((int)(130 * Math.Abs(to - from)), () => my == tok && !IsDisposed, p => { h = from + (to - from) * p; Invalidate(); }, null);
+  }
   protected override void OnMouseEnter(EventArgs e) { Survol(1f); base.OnMouseEnter(e); }
-  protected override void OnMouseLeave(EventArgs e) { pressed = false; Survol(0f); base.OnMouseLeave(e); }
+  protected override void OnMouseLeave(EventArgs e) { if (pressed) { pressed = false; Invalidate(); } Survol(0f); base.OnMouseLeave(e); }
   // Appui : le bouton s'enfonce légèrement
   protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left && Enabled) { pressed = true; Invalidate(); } base.OnMouseDown(e); }
   protected override void OnMouseUp(MouseEventArgs e) { if (pressed) { pressed = false; Invalidate(); } base.OnMouseUp(e); }
@@ -531,12 +609,12 @@ public class LkButton : Control {
     if (busy == value) return; busy = value; Invalidate();
     Lancer();
   } }
-  bool boucle; Stopwatch swB = Stopwatch.StartNew();
+  bool boucle;
   void Lancer() {
     if (boucle || !busy || !LkAnim.Boucles || IsDisposed || Parent == null || !Visible) return; boucle = true;
     LkAnim.AddLoop(() => {
-      if (!busy || IsDisposed || Parent == null || !Visible) { boucle = false; pulse = 0f; Invalidate(); return false; }
-      long ms = swB.ElapsedMilliseconds; pulse = (float)(0.5 - 0.5 * Math.Cos(ms * 2 * Math.PI / 1300.0)); dots = (int)(ms / 400 % 4); Invalidate(); return true; });
+      if (!LkAnim.Boucles || !busy || IsDisposed || Parent == null || !Visible) { boucle = false; pulse = 0f; Invalidate(); return false; }
+      long ms = LkAnim.Millisecondes; pulse = (float)(0.5 - 0.5 * Math.Cos(ms * 2 * Math.PI / 1300.0)); dots = (int)(ms / 400 % 4); Invalidate(); return true; });
   }
   protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); Lancer(); }
   protected override void OnParentChanged(EventArgs e) { base.OnParentChanged(e); Lancer(); }
@@ -549,8 +627,8 @@ public class LkButton : Control {
     Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
     Color c; string txt = Text;
     if (busy) {
-      c = LkAnim.On ? LkAnim.Mix(Fill, Color.FromArgb(178, 140, 255), pulse * 0.55f) : Fill;
-      if (LkAnim.On) txt = Text.TrimEnd('.', ' ') + new string('.', dots).PadRight(3);
+      c = LkAnim.Boucles ? LkAnim.Mix(Fill, Color.FromArgb(178, 140, 255), pulse * 0.55f) : Fill;
+      if (LkAnim.Boucles) txt = Text.TrimEnd('.', ' ') + new string('.', dots).PadRight(3);
     } else c = !Enabled ? DisabledFill : LkAnim.Mix(Fill, HoverFill, h);
     RectangleF rc = new RectangleF(0, 0, Width - 1, Height - 1);
     if (pressed) { float d = Math.Max(1f, Height * 0.04f); rc.Inflate(-d, -d); c = LkAnim.Mix(c, Color.Black, 0.12f); }
@@ -559,6 +637,7 @@ public class LkButton : Control {
         Color c2 = LkAnim.Mix(Fill2, Color.Black, h * 0.12f + (pressed ? 0.12f : 0f));
         using (LinearGradientBrush b = new LinearGradientBrush(LkNative.R1(new RectangleF(rc.X - 1, rc.Y, rc.Width + 2, rc.Height)), c2, c, 0f)) g.FillPath(b, p);
       } else using (SolidBrush b = new SolidBrush(c)) g.FillPath(b, p);
+      if (!Border.IsEmpty) using (Pen pen = new Pen(Border)) g.DrawPath(pen, p);
     }
     Color fc = (Enabled || busy) ? ForeColor : Color.FromArgb(190, 190, 210);
     if (Icon != null && !busy) {
@@ -568,6 +647,7 @@ public class LkButton : Control {
       LkIcons.Draw(g, Icon, new RectangleF(x0, rc.Y + (rc.Height - isz) / 2f, isz, isz), fc, 2.2f);
       TextRenderer.DrawText(g, txt, Font, new Rectangle((int)(x0 + isz + gap), (int)rc.Y, tw + 4, (int)rc.Height), fc, tf);
     } else TextRenderer.DrawText(g, txt, Font, Rectangle.Round(rc), fc, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    PeindreFocus(g, Radius);
   }
 }
 
@@ -575,30 +655,39 @@ public class LkButton : Control {
 public class LkScroll : Panel, IMessageFilter {
   public Panel Content = new LkPanel(); int off; public int Bar = 8; public Color Thumb = Color.FromArgb(60, 60, 80);
   // v5.7 : molette = défilement doux (le contenu glisse vers sa cible), pas de saut de 60 px
-  public int Step = 60; int target; bool glisse; bool drag; int dragY0, dragOff0;
+  public int Step = 60; int target, resteMolette; bool filtre, glisse, drag; int dragY0, dragOff0;
   public LkScroll() {
     SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-    Controls.Add(Content); Application.AddMessageFilter(this);
+    Controls.Add(Content);
   }
   public void Recalc() {
     int h = 0; foreach (Control c in Content.Controls) h = Math.Max(h, c.Bottom);
-    Content.BackColor = BackColor; Content.Width = Width - Bar - 4; Content.Height = Math.Max(h + 4, Height); ScrollTo(off);
+    Content.BackColor = BackColor; Content.Size = new Size(Math.Max(0, Width - Bar - 4), Math.Max(h + 4, Height)); ScrollTo(off);
   }
   int Borne(int y) { return Math.Max(0, Math.Min(y, Content.Height - Height)); }
   public int Offset { get { return off; } }
   void Barre() { Invalidate(new Rectangle(Math.Max(0, Width - Bar - 2), 0, Bar + 2, Height)); }
-  public void ScrollTo(int y) { off = target = Borne(y); if (Content.Top != -off) Content.Top = -off; Barre(); }
+  public void ScrollTo(int y) {
+    target = Borne(y);
+    off = target;
+    if (Content.Top != -off) Content.Top = -off;
+    Barre();
+  }
   public void ScrollSmooth(int y) {
     target = Borne(y);
-    if (!LkAnim.On || LkAnim.Reduit || !Visible) { ScrollTo(target); return; }
-    if (glisse) return; glisse = true;
+    if (!LkAnim.Boucles || LkAnim.Pause || !Visible) { ScrollTo(target); return; }
+    if (target == off || glisse) return; glisse = true;
     Stopwatch sw = Stopwatch.StartNew(); long last = 0;
     LkAnim.Add(() => {
       if (IsDisposed || !Visible) { glisse = false; return false; }
+      if (!LkAnim.Boucles || LkAnim.Pause) { ScrollTo(target); glisse = false; return false; }
       long now = sw.ElapsedMilliseconds; double dt = Math.Max(1, now - last); last = now;
       int d = target - off;
-      if (Math.Abs(d) <= 1) { off = target; Content.Top = -off; Barre(); glisse = false; return false; }
-      int pas = (int)Math.Round(d * (1.0 - Math.Exp(-dt / 55.0))); if (pas == 0) pas = Math.Sign(d);
+      if (Math.Abs(d) <= 1) {
+        if (off != target) { off = target; Content.Top = -off; Barre(); }
+        glisse = false; return false;
+      }
+      int pas = (int)Math.Round(d * (1.0 - Math.Exp(-dt / 32.0))); if (pas == 0) pas = Math.Sign(d);
       off += pas; Content.Top = -off; Barre(); return true;
     });
   }
@@ -622,10 +711,17 @@ public class LkScroll : Panel, IMessageFilter {
   }
   protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); drag = false; Capture = false; }
   public bool PreFilterMessage(ref Message m) {
-    if (m.Msg != 0x020A || !Visible || Content.Height <= Height) return false;
-    Control p = this; while (p != null) { if (!p.Visible) return false; p = p.Parent; }
-    if (!RectangleToScreen(ClientRectangle).Contains(Cursor.Position)) return false;
-    int delta = (short)((long)m.WParam >> 16); ScrollSmooth((glisse ? target : off) - delta * Step / 120); return true;
+    if (m.Msg != 0x020A || !filtre || Content.Height <= Height) return false;
+    Control destinataire = Control.FromChildHandle(m.HWnd);
+    if (destinataire == null || destinataire.FindForm() != FindForm()) return false;
+    long point = m.LParam.ToInt64();
+    if (!RectangleToScreen(ClientRectangle).Contains((short)point, (short)(point >> 16))) return false;
+    int delta = (short)(m.WParam.ToInt64() >> 16);
+    int distance = resteMolette + delta * Step;
+    resteMolette = distance % 120;
+    int pixels = distance / 120;
+    if (pixels != 0) ScrollSmooth((glisse ? target : off) - pixels);
+    return true;
   }
   protected override void OnPaint(PaintEventArgs e) { try { PeindreLk(e); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }   // v5.10
   void PeindreLk(PaintEventArgs e) {
@@ -636,34 +732,54 @@ public class LkScroll : Panel, IMessageFilter {
     using (GraphicsPath p = LkNative.Round(new RectangleF(Width - Bar + 2, ty, Bar - 4, th), (Bar - 4) / 2f)) using (SolidBrush b = new SolidBrush(Thumb)) e.Graphics.FillPath(b, p);
   }
   protected override void OnResize(EventArgs e) { base.OnResize(e); Recalc(); }
-  protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (Visible) Recalc(); }
-  protected override void Dispose(bool d) { Application.RemoveMessageFilter(this); base.Dispose(d); }
+  void FiltrerMolette(bool actif) {
+    if (actif == filtre) return;
+    filtre = actif;
+    if (actif) Application.AddMessageFilter(this);
+    else { Application.RemoveMessageFilter(this); resteMolette = 0; }
+  }
+  protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); FiltrerMolette(Visible); }
+  protected override void OnHandleDestroyed(EventArgs e) { FiltrerMolette(false); base.OnHandleDestroyed(e); }
+  protected override void OnVisibleChanged(EventArgs e) {
+    base.OnVisibleChanged(e);
+    FiltrerMolette(IsHandleCreated && Visible);
+    if (Visible) Recalc();
+  }
+  protected override void Dispose(bool d) { if (d) FiltrerMolette(false); base.Dispose(d); }
 }
 
-// Badge / pastille teintée : fond = couleur d'accent en transparence sur le fond du parent, texte = accent.
-// Light = thème clair (accent plus foncé pour rester lisible). Sert aussi de carré d'icône (Segoe MDL2).
+// Badge de réglage : couleur, cadre et pictogramme, avec un libellé lisible dans les deux thèmes.
 public class LkBadge : Control {
   public static bool Light = false;
-  public Color Accent = Color.FromArgb(52, 211, 153), AccentLight = Color.Empty; public int Radius = 6; public int Alpha = 34;
-  public string Icon = null; public float IconSize = 0;
-  public LkBadge() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); }
+  public Color Accent = Color.FromArgb(110, 231, 183), AccentLight = Color.Empty; public int Radius = 6;
+  public string Icon = null;
+  const TextFormatFlags TextFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+  public LkBadge() {
+    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    SetStyle(ControlStyles.Selectable, false);
+    TabStop = false;
+    AccessibleRole = AccessibleRole.StaticText;
+  }
+  static int DebutTexte(int hauteur) { return (int)Math.Round(hauteur * 1.12f); }
+  public static int RequiredWidth(string texte, Font police, int hauteur) {
+    return TextRenderer.MeasureText(texte, police, Size.Empty, TextFlags).Width + DebutTexte(hauteur) + (int)Math.Ceiling(hauteur * 0.42f);
+  }
   public Color Ink { get { return (Light && !AccentLight.IsEmpty) ? AccentLight : Accent; } }
   protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
   protected override void OnPaintBackground(PaintEventArgs e) { try { e.Graphics.Clear(LkCard.BackOf(this)); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }
   protected override void OnPaint(PaintEventArgs e) { try { PeindreLk(e); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }   // v5.10
   void PeindreLk(PaintEventArgs e) {
-    Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+    if (Width < 4 || Height < 4) return;
+    Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
     Color k = Ink;
-    using (GraphicsPath p = LkNative.Round(new RectangleF(0, 0, Width - 1, Height - 1), Radius)) using (SolidBrush b = new SolidBrush(Color.FromArgb(Light ? Alpha + 6 : Alpha, k))) g.FillPath(b, p);
-    if (Icon != null) {
-      float sz = IconSize > 0 ? IconSize : Height * 0.5f;
-      if (string.IsNullOrEmpty(Text)) { LkIcons.Draw(g, Icon, new RectangleF((Width - sz) / 2f, (Height - sz) / 2f, sz, sz), k, 2f); return; }
-      float pad = Height * 0.3f;
-      LkIcons.Draw(g, Icon, new RectangleF(pad, (Height - sz) / 2f, sz, sz), k, 2.4f);
-      TextRenderer.DrawText(g, Text, Font, new Rectangle((int)(pad + sz + Height * 0.18f), 0, Width, Height), k, LkCard.BackOf(this), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-      return;
+    using (GraphicsPath p = LkNative.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Radius)) {
+      using (SolidBrush b = new SolidBrush(Color.FromArgb(Light ? 17 : 23, k))) g.FillPath(b, p);
+      using (Pen pen = new Pen(Color.FromArgb(Light ? 60 : 77, k))) g.DrawPath(pen, p);
     }
-    TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), k, LkCard.BackOf(this), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+    float ico = Height * 0.68f;
+    LkIcons.Draw(g, Icon, new RectangleF(Height * 0.23f, (Height - ico) / 2f, ico, ico), k, 2.3f);
+    int x = DebutTexte(Height);
+    TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, Math.Max(0, Width - x), Height), k, TextFlags | TextFormatFlags.EndEllipsis);
   }
 }
 
@@ -672,6 +788,13 @@ public class LkBadge : Control {
 // b (courbe de Bézier) r (rectangle arrondi) f (point plein) g (roue dentée).
 public static class LkIcons {
   static readonly Dictionary<string, string> defs = new Dictionary<string, string> {
+    {"risk-safe", "p 12 2.5 20.5 6 20.5 11; b 20.5 11 20.5 16.3 17.3 19.4 12 22; b 12 22 6.7 19.4 3.5 16.3 3.5 11; p 3.5 11 3.5 6 12 2.5; p 8 11.8 10.8 14.6 16 9.4"},
+    {"risk-advanced", "P 12 3 22 20 2 20; l 12 9 12 13.4; f 12 16.6 1.25"},
+    {"risk-locked", "r 4.5 10 15 11 2.5; a 12 7.5 4.5 180 180; l 7.5 7.5 7.5 10; l 16.5 7.5 16.5 10; l 12 14.2 12 17.2"},
+    {"risk-permanent", "P 8 2.8 16 2.8 21.2 8 21.2 16 16 21.2 8 21.2 2.8 16 2.8 8; l 12 7.2 12 12.8; f 12 16.4 1.25"},
+    {"nav-performance", "a 12 13 9 151 238; l 12 13 16.5 8.4; f 12 13 1.5; l 8.6 19 15.4 19"},
+    {"nav-clean", "P 9.5 3 11.7 8.8 17.5 11 11.7 13.2 9.5 19 7.3 13.2 1.5 11 7.3 8.8; l 19.5 2.8 19.5 8.3; l 16.75 5.55 22.25 5.55; f 19.5 17.8 1.3"},
+    {"nav-journal", "r 5 3 15 18 2.5; l 3 7.5 6.2 7.5; l 3 12 6.2 12; l 3 16.5 6.2 16.5; l 9.4 8.5 16.5 8.5; l 9.4 12 16.5 12; l 9.4 15.5 14.4 15.5"},
     {"sun", "c 12 12 4; l 12 2 12 4; l 12 20 12 22; l 4.93 4.93 6.34 6.34; l 17.66 17.66 19.07 19.07; l 2 12 4 12; l 20 12 22 12; l 6.34 17.66 4.93 19.07; l 19.07 4.93 17.66 6.34"},
     {"moon", "a 12 12 9 0 270; a 16.5 7.5 6.364 225 -180"},
     {"settings", "g 12 12 9.6 7.4 8; c 12 12 3"},
@@ -738,7 +861,7 @@ public static class LkIcons {
     List<KeyValuePair<string, float[]>> l;
     if (cache.TryGetValue(name, out l)) return l;
     l = new List<KeyValuePair<string, float[]>>();
-    foreach (string part in d.Split(';')) {
+    foreach (string part in d.Split(new char[] { ';' })) {
       string[] a = part.Trim().Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
       if (a.Length == 0) continue;
       float[] v = new float[a.Length - 1];
@@ -775,13 +898,14 @@ public static class LkIcons {
           }
         }
       }
-    } catch { } finally { g.Restore(gs); }
+    } finally { g.Restore(gs); }
   }
 }
 // Icône (remplace les glyphes Segoe MDL2) : couleur = ForeColor, pastille colorée optionnelle (Chip)
 public class LkIcon : Control {
   public static bool Chips = false;   // v5.4 (épuré) : pas de pastille colorée derrière les icônes
   public Color Chip = Color.Empty; public int ChipAlpha = 34; public float Radius = 9; public float IconSize = 0; public float Stroke = 1.6f;
+  public bool ShowChip = false;
   public LkIcon() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true); }
   protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
   protected override void OnPaintBackground(PaintEventArgs e) { try { PeindreFondLk(e); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }   // v5.10
@@ -792,7 +916,7 @@ public class LkIcon : Control {
   protected override void OnPaint(PaintEventArgs e) { try { PeindreLk(e); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }   // v5.10
   void PeindreLk(PaintEventArgs e) {
     Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
-    if (!Chip.IsEmpty && Chips) {
+    if (!Chip.IsEmpty && (Chips || ShowChip)) {
       float cs = Math.Min(Width, Height) - 1;
       using (GraphicsPath p = LkNative.Round(new RectangleF((Width - 1 - cs) / 2f, (Height - 1 - cs) / 2f, cs, cs), Radius))
       using (SolidBrush b = new SolidBrush(Color.FromArgb(Math.Min(255, LkBadge.Light ? ChipAlpha + 8 : ChipAlpha), Chip))) g.FillPath(b, p);
@@ -809,7 +933,6 @@ public class LkTint : Panel {
   public Color Accent = Color.FromArgb(245, 158, 11); public int Radius = 12;
   public void Apparaitre() { }
   public LkTint() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true); }
-  protected override void OnPaintBackground(PaintEventArgs e) { try { e.Graphics.Clear(LkCard.BackOf(this)); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }
 }
 
 // Grand bandeau violet du Tableau de bord (dégradé + halo), identique en thème clair et sombre
@@ -821,7 +944,7 @@ public class LkHero : Panel {
     float from = progShown < 0 ? 0 : progShown; Prog = v; int my = ++ptok;
     if (v < 0) { progShown = -1; Invalidate(); return; }
     if (!LkAnim.On || !IsHandleCreated) { progShown = v; Invalidate(); return; }
-    LkAnim.Tween(400, p => { if (my != ptok) return; progShown = from + (v - from) * p; Invalidate(Rectangle.Inflate(ProgRect, 2, 2)); }, null);
+    LkAnim.Tween(400, () => my == ptok && !IsDisposed, p => { progShown = from + (v - from) * p; Invalidate(Rectangle.Inflate(ProgRect, 2, 2)); }, null);
   }
   public LkHero() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); }
   // v5.7 : fond de carte + bordure + halo (Fill vide = ancien rendu à plat)
@@ -860,14 +983,17 @@ public class LkHero : Panel {
 
 // Pastille de profil dans le bandeau (titre + sous-titre), sélection en blanc plein
 // v5.8 : élément de navigation de la barre latérale (icône + texte, survol en fondu, actif = fond teinté + barre cyan -> violet)
-public class LkNav : Control {
+public class LkNav : LkActionControl {
   public Color HoverFill = Color.FromArgb(23, 23, 28), ActiveFill = Color.FromArgb(28, 23, 48), ActiveFore = Color.White;
-  public Color Accent = Color.FromArgb(18, 224, 255), Accent2 = Color.FromArgb(140, 82, 255);
   public string Icon = null; public int Radius = 10; public float IconSize = 18f; public Font ActiveFont;
   bool active; float h; int tok;
-  public LkNav() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); Cursor = Cursors.Hand; }
+  public LkNav() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); Cursor = Cursors.Hand; AccessibleRole = AccessibleRole.PageTab; }
   public bool Active { get { return active; } set { if (active == value) return; active = value; Invalidate(); } }
-  void Survol(float to) { float from = h; int my = ++tok; LkAnim.Tween(120, p => { if (my != tok) return; h = from + (to - from) * p; Invalidate(); }, null); }
+  void Survol(float to) {
+    float from = h; int my = ++tok;
+    if (from == to) return;
+    LkAnim.Tween((int)(120 * Math.Abs(to - from)), () => my == tok && !IsDisposed, p => { h = from + (to - from) * p; Invalidate(); }, null);
+  }
   protected override void OnMouseEnter(EventArgs e) { Survol(1f); base.OnMouseEnter(e); }
   protected override void OnMouseLeave(EventArgs e) { Survol(0f); base.OnMouseLeave(e); }
   protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
@@ -877,18 +1003,27 @@ public class LkNav : Control {
     Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
     Color fond = LkCard.BackOf(this);
     RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+    Color icoActif = LkBadge.Light ? Color.FromArgb(83, 51, 173) : Color.FromArgb(198, 182, 255);
     if (active) {
-      using (GraphicsPath p = LkNative.Round(r, Radius))
-      using (LinearGradientBrush b = new LinearGradientBrush(LkNative.R1(new RectangleF(0, 0, Width + 1, Height)), ActiveFill, LkAnim.Mix(ActiveFill, fond, 0.55f), 0f)) g.FillPath(b, p);
-      float bw = Math.Max(3f, Height * 0.08f), bh = Height * 0.5f, by = (Height - bh) / 2f;
-      using (GraphicsPath p = LkNative.Round(new RectangleF(0, by, bw, bh), bw / 2f))
-      using (LinearGradientBrush b = new LinearGradientBrush(LkNative.R1(new RectangleF(0, by - 1, bw, bh + 2)), Accent, Accent2, 90f)) g.FillPath(b, p);
+      using (GraphicsPath p = LkNative.Round(r, Radius)) {
+        using (SolidBrush b = new SolidBrush(ActiveFill)) g.FillPath(b, p);
+        using (Pen pen = new Pen(Color.FromArgb(LkBadge.Light ? 58 : 64, icoActif))) g.DrawPath(pen, p);
+      }
     } else if (h > 0.01f) using (GraphicsPath p = LkNative.Round(r, Radius)) using (SolidBrush b = new SolidBrush(LkAnim.Mix(fond, HoverFill, h))) g.FillPath(b, p);
     Color fc = active ? ActiveFore : LkAnim.Mix(ForeColor, ActiveFore, h * 0.75f);
-    float x0 = Height * 0.36f;
-    if (!string.IsNullOrEmpty(Icon)) { LkIcons.Draw(g, Icon, new RectangleF(x0, (Height - IconSize) / 2f, IconSize, IconSize), active ? LkAnim.Mix(Accent, Accent2, 0.35f) : fc, 2f); x0 += IconSize + Height * 0.32f; }
+    float x0 = Height * 0.34f;
+    if (!string.IsNullOrEmpty(Icon)) {
+      float tuile = Height * 0.72f, tuileX = Height * 0.16f;
+      if (active) {
+        using (GraphicsPath p = LkNative.Round(new RectangleF(tuileX, (Height - tuile) / 2f, tuile, tuile), tuile * 0.28f))
+        using (SolidBrush b = new SolidBrush(Color.FromArgb(LkBadge.Light ? 22 : 28, icoActif))) g.FillPath(b, p);
+      }
+      LkIcons.Draw(g, Icon, new RectangleF(tuileX + (tuile - IconSize) / 2f, (Height - IconSize) / 2f, IconSize, IconSize), active ? icoActif : fc, 2f);
+      x0 = tuileX + tuile + Height * 0.22f;
+    }
     Font f = active && ActiveFont != null ? ActiveFont : Font;
     TextRenderer.DrawText(g, Text, f, new Rectangle((int)x0, 0, Math.Max(10, Width - (int)x0 - 6), Height), fc, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    PeindreFocus(g, Radius);
   }
 }
 
@@ -897,7 +1032,11 @@ public class LkPill : Control {
   public string Sub = ""; public bool Selected; public int Radius = 12; public Font SubFont; float h; int tok;
   public string Icon = null; public bool SubRight = false;   // v5.8 : ligne large (icône, nom à gauche, nombre de réglages à droite)
   public LkPill() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true); BackColor = Color.Transparent; Cursor = Cursors.Hand; }
-  void Survol(float to) { float from = h; int my = ++tok; LkAnim.Tween(130, p => { if (my != tok) return; h = from + (to - from) * p; Invalidate(); }, null); }
+  void Survol(float to) {
+    float from = h; int my = ++tok;
+    if (from == to) return;
+    LkAnim.Tween((int)(130 * Math.Abs(to - from)), () => my == tok && !IsDisposed, p => { h = from + (to - from) * p; Invalidate(); }, null);
+  }
   protected override void OnMouseEnter(EventArgs e) { Survol(1f); base.OnMouseEnter(e); }
   protected override void OnMouseLeave(EventArgs e) { Survol(0f); base.OnMouseLeave(e); }
   protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
@@ -936,19 +1075,22 @@ public class LkPill : Control {
 
 // Gros bouton rond « OPTIMISER » : halo qui respire en continu, pulsation plus forte pendant l'exécution
 public class LkOrb : Control {
-  public string Sub = ""; public Font SubFont; bool busy; float phase; float h; int tok; bool loop; Stopwatch sw = Stopwatch.StartNew(); int dots;
+  public string Sub = ""; public Font SubFont; bool busy; float phase; float h; int tok; bool loop; int dots;
   float progShown = -1f; int ptok;   // v5.15 : champs jamais lus retirés (ripple, prog)
   // v5.8 : mode anneau de score (Score >= 0) : piste + arc dégradé cyan -> violet, grand nombre au centre.
   // Pendant OPTIMISER, l'arc montre la progression à la place du score.
   public float Score = -1f; float scoreShown = 0f; int stok; public Font SmallFont;
   public void SetScore(float v) {
-    v = Math.Max(0f, Math.Min(1f, v)); float from = Score < 0f ? 0f : scoreShown; Score = v; int my = ++stok;
-    LkAnim.Tween(700, p => { if (my != stok) return; scoreShown = from + (v - from) * (1f - (1f - p) * (1f - p)); Invalidate(); }, () => { if (my == stok) { scoreShown = v; Invalidate(); } });
+    v = Math.Max(0f, Math.Min(1f, v));
+    if (v == Score) return;
+    float from = Score < 0f ? 0f : scoreShown; Score = v; int my = ++stok;
+    if (!IsHandleCreated || !Visible || LkAnim.Reduit) { scoreShown = v; Invalidate(); return; }
+    LkAnim.Tween(280, () => my == stok && !IsDisposed, p => { scoreShown = p >= 1f ? v : from + (v - from) * p; Invalidate(); }, null);
   }
   void PaintScore(Graphics g, bool L) {
     float cx = Width / 2f, cy = Height / 2f, R = Math.Min(Width, Height) / 2f - 2f, w = Math.Max(4f, R * 0.15f), rr = R - w / 2f;
     if (R < 8f || rr - w < 2f) return;   // v5.10 : trop petit pour l'anneau (rectangles négatifs -> exception GDI+)
-    float ph = LkAnim.On && busy ? phase : 0f;
+    float ph = LkAnim.Boucles && busy ? phase : 0f;
     Color piste = L ? Color.FromArgb(228, 228, 236) : Color.FromArgb(40, 40, 50);
     piste = LkAnim.Mix(piste, L ? Color.FromArgb(210, 200, 250) : Color.FromArgb(62, 50, 110), ph * 0.6f);
     RectangleF rc = new RectangleF(cx - rr, cy - rr, rr * 2, rr * 2);
@@ -956,18 +1098,19 @@ public class LkOrb : Control {
     float frac = progShown >= 0f ? progShown : scoreShown;
     if (frac > 0.003f) using (LinearGradientBrush gb = new LinearGradientBrush(LkNative.R1(new RectangleF(cx - R, cy - R, R * 2, R * 2)), Color.FromArgb(18, 224, 255), Color.FromArgb(140, 82, 255), 135f))
       using (Pen pn = new Pen(gb, w)) { pn.StartCap = LineCap.Round; pn.EndCap = LineCap.Round; g.DrawArc(pn, rc, -90f, 360f * Math.Min(1f, frac)); }
-    string t = Text; if (busy && LkAnim.On) t = Text.TrimEnd('.', ' ') + new string('.', dots).PadRight(3);
-    StringFormat sf = new StringFormat(); sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
-    float ri = rr - w;
-    Font ft = (SmallFont != null && Text.TrimEnd('.', ' ').Length > 3) ? SmallFont : Font;
-    using (SolidBrush b = new SolidBrush(ForeColor)) g.DrawString(t, ft, b, new RectangleF(cx - ri - 4, cy - ri * 0.62f, ri * 2 + 8, ri * 0.95f), sf);
-    if (SubFont != null) using (SolidBrush b = new SolidBrush(L ? Color.FromArgb(95, 95, 110) : Color.FromArgb(139, 139, 154))) g.DrawString(Sub, SubFont, b, new RectangleF(cx - ri, cy + ri * 0.30f, ri * 2, ri * 0.45f), sf);
+    string t = Text; if (busy && LkAnim.Boucles) t = Text.TrimEnd('.', ' ') + new string('.', dots).PadRight(3);
+    using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) {
+      float ri = rr - w;
+      Font ft = (SmallFont != null && Text.TrimEnd('.', ' ').Length > 3) ? SmallFont : Font;
+      using (SolidBrush b = new SolidBrush(ForeColor)) g.DrawString(t, ft, b, new RectangleF(cx - ri - 4, cy - ri * 0.62f, ri * 2 + 8, ri * 0.95f), sf);
+      if (SubFont != null) using (SolidBrush b = new SolidBrush(L ? Color.FromArgb(95, 95, 110) : Color.FromArgb(139, 139, 154))) g.DrawString(Sub, SubFont, b, new RectangleF(cx - ri, cy + ri * 0.30f, ri * 2, ri * 0.45f), sf);
+    }
   }
   // v5.3 : anneau de progression autour du bouton (v < 0 : caché)
   public void SetProgress(float v) {
     if (v < 0f) { ++ptok; progShown = -1f; Invalidate(); return; }
     v = Math.Min(1f, v); float from = progShown < 0f ? 0f : progShown; int my = ++ptok;
-    LkAnim.Tween(420, p => { if (my != ptok) return; progShown = from + (v - from) * p; Invalidate(); }, null);
+    LkAnim.Tween(420, () => my == ptok && !IsDisposed, p => { progShown = from + (v - from) * p; Invalidate(); }, null);
   }
   public LkOrb() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true); BackColor = Color.Transparent; Cursor = Cursors.Hand; }
   public bool Busy { get { return busy; } set { busy = value; Invalidate(); Boucle(); } }
@@ -976,12 +1119,16 @@ public class LkOrb : Control {
     if (loop || !busy || !LkAnim.Boucles || !Visible || IsDisposed) return; loop = true;   // v5.5 : rien au repos
     LkAnim.AddLoop(() => {
       if (IsDisposed || !Visible || !busy || !LkAnim.Boucles) { loop = false; phase = 0f; Invalidate(); return false; }
-      long ms = sw.ElapsedMilliseconds; double per = busy ? 1100.0 : 2400.0;
+      long ms = LkAnim.Millisecondes; const double per = 1100.0;
       phase = (float)(0.5 - 0.5 * Math.Cos(ms * 2 * Math.PI / per)); dots = (int)(ms / 400 % 4); Invalidate(); return true;
     });
   }
   protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (Visible) Boucle(); }
-  void Survol(float to) { float from = h; int my = ++tok; LkAnim.Tween(150, p => { if (my != tok) return; h = from + (to - from) * p; Invalidate(); }, null); }
+  void Survol(float to) {
+    float from = h; int my = ++tok;
+    if (from == to) return;
+    LkAnim.Tween((int)(150 * Math.Abs(to - from)), () => my == tok && !IsDisposed, p => { h = from + (to - from) * p; Invalidate(); }, null);
+  }
   protected override void OnMouseEnter(EventArgs e) { Survol(1f); base.OnMouseEnter(e); }
   protected override void OnMouseLeave(EventArgs e) { Survol(0f); base.OnMouseLeave(e); }
   protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
@@ -995,7 +1142,7 @@ public class LkOrb : Control {
     Color acc = Color.FromArgb(140, 82, 255);
     float cx = Width / 2f, cy = Height / 2f, R = Math.Min(Width, Height) / 2f - 2;
     if (R < 4f) return;   // v5.10 : trop petit pour être dessiné
-    float ph = LkAnim.On ? phase : 0f;
+    float ph = LkAnim.Boucles ? phase : 0f;
     float rp = R * 0.94f, w = Math.Max(2f, R * 0.035f);
     Color piste = L ? Color.FromArgb(226, 222, 245) : Color.FromArgb(40, 34, 64);
     using (Pen tr = new Pen(LkAnim.Mix(piste, Color.FromArgb(L ? 205 : 62, L ? 196 : 50, L ? 245 : 110), busy ? ph : ph * 0.5f), w)) g.DrawEllipse(tr, cx - rp, cy - rp, rp * 2, rp * 2);
@@ -1004,10 +1151,11 @@ public class LkOrb : Control {
     Color fill = busy ? LkAnim.Mix(acc, Color.FromArgb(160, 112, 255), ph * 0.6f) : LkAnim.Mix(acc, Color.FromArgb(122, 64, 238), h);
     Color fill2 = LkAnim.Mix(Color.FromArgb(76, 110, 255), Color.FromArgb(60, 92, 240), busy ? 0f : h);
     using (LinearGradientBrush b = new LinearGradientBrush(LkNative.R1(new RectangleF(cx - ri - 1, cy - ri - 1, ri * 2 + 2, ri * 2 + 2)), fill2, fill, 45f)) g.FillEllipse(b, cx - ri, cy - ri, ri * 2, ri * 2);
-    string t = Text; if (busy && LkAnim.On) t = Text.TrimEnd('.', ' ') + new string('.', dots).PadRight(3);
-    StringFormat sf = new StringFormat(); sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
-    using (SolidBrush b = new SolidBrush(Color.White)) g.DrawString(t, Font, b, new RectangleF(cx - ri, cy - ri * 0.55f, ri * 2, ri * 0.7f), sf);
-    if (SubFont != null) using (SolidBrush b = new SolidBrush(Color.FromArgb(215, 255, 255, 255))) g.DrawString(Sub, SubFont, b, new RectangleF(cx - ri * 0.92f, cy + ri * 0.12f, ri * 1.84f, ri * 0.5f), sf);
+    string t = Text; if (busy && LkAnim.Boucles) t = Text.TrimEnd('.', ' ') + new string('.', dots).PadRight(3);
+    using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) {
+      using (SolidBrush b = new SolidBrush(Color.White)) g.DrawString(t, Font, b, new RectangleF(cx - ri, cy - ri * 0.55f, ri * 2, ri * 0.7f), sf);
+      if (SubFont != null) using (SolidBrush b = new SolidBrush(Color.FromArgb(215, 255, 255, 255))) g.DrawString(Sub, SubFont, b, new RectangleF(cx - ri * 0.92f, cy + ri * 0.12f, ri * 1.84f, ri * 0.5f), sf);
+    }
   }
 }
 
@@ -1032,6 +1180,55 @@ public class LkSection : Control {
   }
 }
 
+public class LkSearchBox : TextBox {
+  const int EM_SETCUEBANNER = 0x1501;
+  [DllImport("user32.dll", EntryPoint = "SendMessageW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+  static extern IntPtr SetCueBanner(IntPtr hwnd, int message, IntPtr showWhenFocused, string text);
+  string prompt = "";
+  public string Prompt {
+    get { return prompt; }
+    set { prompt = value ?? ""; if (IsHandleCreated) ApplyPrompt(); }
+  }
+  void ApplyPrompt() { SetCueBanner(Handle, EM_SETCUEBANNER, new IntPtr(1), prompt); }
+  protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); ApplyPrompt(); }
+  protected override bool IsInputKey(Keys touche) {
+    return touche == Keys.Up || touche == Keys.Down || touche == Keys.Enter || base.IsInputKey(touche);
+  }
+}
+
+public class LkSearchResult : LkActionControl {
+  public Color Accent, Secondary, SelectedFill, SelectedBorder;
+  public string Icon, Detail;
+  public Font DetailFont;
+  bool selected;
+  public bool Selected { get { return selected; } set { if (selected != value) { selected = value; Invalidate(); } } }
+  public LkSearchResult() {
+    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    Cursor = Cursors.Hand; AccessibleRole = AccessibleRole.PushButton;
+  }
+  protected override void OnPaintBackground(PaintEventArgs e) { try { e.Graphics.Clear(LkCard.BackOf(this)); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }
+  protected override void OnPaint(PaintEventArgs e) {
+    try {
+      Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+      float h = Height, r = h * 0.18f;
+      if (selected) {
+        using (GraphicsPath p = LkNative.Round(new RectangleF(.5f, .5f, Width - 1.5f, Height - 1.5f), r)) {
+          using (var b = new SolidBrush(SelectedFill)) g.FillPath(b, p);
+          using (var pen = new Pen(SelectedBorder)) g.DrawPath(pen, p);
+        }
+      }
+      float taille = h * .42f;
+      LkIcons.Draw(g, Icon, new RectangleF(h * .23f, (h - taille) / 2, taille, taille), Accent, 2f);
+      if (selected) LkIcons.Draw(g, "chevron", new RectangleF(Width - h * .52f, h * .34f, h * .32f, h * .32f), Accent, 2f);
+      int gauche = (int)(h * .86f), large = Math.Max(0, Width - gauche - (int)(h * .66f));
+      const TextFormatFlags lignes = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+      TextRenderer.DrawText(g, Text, Font, new Rectangle(gauche, (int)(h * .08f), large, (int)(h * .42f)), ForeColor, lignes);
+      TextRenderer.DrawText(g, Detail, DetailFont ?? Font, new Rectangle(gauche, (int)(h * .52f), large, (int)(h * .38f)), Secondary, lignes);
+      PeindreFocus(g, r);
+    } catch (Exception ex) { LkSafe.Paint(this, ex, e); }
+  }
+}
+
 // v5.7 : mini-courbe d'historique (moniteur en direct) : 40 dernières valeurs, trait en dégradé + remplissage léger
 public class LkSpark : Control {
   int[] v = new int[40]; int n = 0; public Color A1 = Color.FromArgb(18, 224, 255), A2 = Color.FromArgb(140, 82, 255);
@@ -1053,96 +1250,16 @@ public class LkSpark : Control {
   }
 }
 
-// v5.7 : transition de page « instantané » : au lieu de déplacer des dizaines de fenêtres (cartes, textes,
-// interrupteurs) à chaque image, la page est photographiée UNE fois (une image par bloc) et un seul contrôle
-// anime les images ; la vraie page est dessous, déjà prête. Un clic passe au travers (HTTRANSPARENT).
-public class LkFade : Control {
-  class It { public Bitmap B; public Rectangle R; public int K; }
-  List<It> items = new List<It>(); Color bg; int dy, dur, pas, kmax; Stopwatch sw; int tok;
-  static Dictionary<Control, LkFade> parents = new Dictionary<Control, LkFade>();
-  public static int Erreurs = 0;
-  public LkFade() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true); Visible = false; TabStop = false; }
-  public static LkFade Get(Control parent) {
-    LkFade f; if (parents.TryGetValue(parent, out f) && !f.IsDisposed) return f;
-    f = new LkFade(); parent.Controls.Add(f); parents[parent] = f; return f;
-  }
-  public static void StopAll() { foreach (LkFade f in parents.Values) if (!f.IsDisposed) f.Stop(); }
-  protected override void WndProc(ref Message m) { if (m.Msg == 0x84) { m.Result = (IntPtr)(-1); return; } base.WndProc(ref m); }
-  static bool Natif(Control c) { foreach (Control x in c.Controls) { if (x is TextBoxBase || x is WebBrowserBase || x is ListControl || Natif(x)) return true; } return false; }
-  public void Stop() {
-    ++tok; if (Visible) Visible = false;
-    foreach (It i in items) { try { i.B.Dispose(); } catch { } }
-    items.Clear(); sw = null;
-  }
-  public bool Prepare(Control page, Color fond, int decalage) {
-    Stop();
-    if (!LkAnim.On || LkAnim.Reduit || page == null || page.Parent != Parent || page.Width < 8 || page.Height < 8) return false;
-    try {
-      Control content = page; int oy = 0;
-      LkScroll sc = page as LkScroll; if (sc != null) { content = sc.Content; oy = sc.Content.Top; }
-      if (Natif(content)) return false;
-      List<Control> l = new List<Control>();
-      foreach (Control c in content.Controls) {
-        if (!c.Visible || c.Width <= 0 || c.Height <= 0 || c is LkFade) continue;
-        int y = c.Top + oy; if (y >= page.Height || y + c.Height <= 0) continue; l.Add(c);
-      }
-      if (l.Count == 0 || l.Count > 90) return false;
-      List<Control> ordre = new List<Control>(l);
-      ordre.Sort((a, b) => a.Top != b.Top ? a.Top.CompareTo(b.Top) : a.Left.CompareTo(b.Left));
-      // dessin du bas vers le haut de la pile (index élevé = dessous)
-      l.Sort((a, b) => content.Controls.GetChildIndex(b).CompareTo(content.Controls.GetChildIndex(a)));
-      kmax = 0;
-      foreach (Control c in l) {
-        Bitmap bm = new Bitmap(c.Width, c.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-        c.DrawToBitmap(bm, new Rectangle(0, 0, c.Width, c.Height));
-        int k = Math.Min(ordre.IndexOf(c), 11); if (k > kmax) kmax = k;
-        items.Add(new It { B = bm, R = new Rectangle(c.Left, c.Top + oy, c.Width, c.Height), K = k });
-      }
-    } catch (Exception) { Erreurs++; Stop(); return false; }
-    // v5.10 : durée par défaut AVANT d'être visible. Redraw(main, true) -> Refresh() peint le fondu tout de suite,
-    // avant Play() : avec dur = 0, (0 - 0) / 0 = NaN -> y = int.MinValue -> OverflowException dans DrawImage (plantage 5.8/5.9).
-    dur = 230; pas = 26; sw = null;
-    bg = fond; dy = decalage; Bounds = page.Bounds; BringToFront(); Visible = true; return true;
-  }
-  public void Play(int ms, int pasMs) {
-    if (items.Count == 0) { Stop(); return; }
-    dur = Math.Max(1, (int)(ms * LkAnim.Lent)); pas = Math.Max(0, (int)(pasMs * LkAnim.Lent)); sw = Stopwatch.StartNew(); int my = ++tok;
-    LkAnim.Add(() => {
-      if (my != tok || IsDisposed) return false;
-      if (sw.ElapsedMilliseconds >= dur + kmax * pas + 16) { Stop(); return false; }
-      Invalidate(); return true;
-    });
-  }
-  protected override void OnPaint(PaintEventArgs e) { try { PeindreLk(e); } catch (Exception ex) { LkSafe.Paint(this, ex, e); } }   // v5.10
-  void PeindreLk(PaintEventArgs e) {
-    Graphics g = e.Graphics; g.Clear(bg);
-    g.InterpolationMode = InterpolationMode.NearestNeighbor; g.PixelOffsetMode = PixelOffsetMode.Half; g.CompositingQuality = CompositingQuality.HighSpeed;
-    long el = sw == null ? 0 : sw.ElapsedMilliseconds;
-    int d = Math.Max(1, dur), lim = Math.Max(Width, Height) + 4096;
-    It[] tab = items.ToArray();
-    for (int n = 0; n < tab.Length; n++) {
-      It i = tab[n];
-      // v5.10 : image absente / libérée / vide : ignorée ; toutes les valeurs bornées (jamais NaN ni hors limites)
-      if (i == null || i.B == null || i.R.Width <= 0 || i.R.Height <= 0) continue;
-      int bw, bh; try { bw = i.B.Width; bh = i.B.Height; } catch { continue; }   // Bitmap libéré -> ArgumentException
-      if (bw <= 0 || bh <= 0) continue;
-      float p = (float)(el - (long)i.K * pas) / d; if (float.IsNaN(p)) p = 1f; p = Math.Max(0f, Math.Min(1f, p));
-      float q = LkAnim.Ease(p); if (float.IsNaN(q)) q = 1f; q = Math.Max(0f, Math.Min(1f, q));
-      if (q <= 0.002f) continue;   // v5.15 : pas encore parti = entièrement couvert par le fond : rien à dessiner
-      int y = i.R.Y + (int)Math.Round(Math.Max(-1000f, Math.Min(1000f, dy * (1f - q))));
-      if (i.R.X > lim || i.R.X < -lim || y > lim || y < -lim) continue;
-      int w = Math.Min(i.R.Width, bw), h = Math.Min(i.R.Height, bh);
-      g.DrawImage(i.B, new Rectangle(i.R.X, y, w, h), 0, 0, w, h, GraphicsUnit.Pixel);
-      if (q < 0.999f) using (SolidBrush b = new SolidBrush(Color.FromArgb(LkAnim.C255(255f * (1f - q)), bg))) g.FillRectangle(b, i.R.X, y, w, h);
-    }
-  }
-}
-
 // v5.7 : moniteur en direct, lu sur un fil d'arrière-plan (jamais sur celui de l'interface) et seulement
 // quand le Tableau de bord est affiché : charge 3D du GPU et mémoire vidéo (compteurs Windows « GPU Engine »
 // et « GPU Adapter Memory », Windows 10 1709+), température des zones thermiques si Windows la donne.
 public static class LkMonitor {
-  public static volatile bool Wanted = false;
+  static volatile bool wanted;
+  static readonly System.Threading.AutoResetEvent demande = new System.Threading.AutoResetEvent(false);
+  public static bool Wanted {
+    get { return wanted; }
+    set { if (wanted != value) { wanted = value; demande.Set(); } }
+  }
   static volatile int gpu = -1, temp = -1; static long vram = -1; static System.Threading.Thread th;
   public static int Gpu { get { return gpu; } }
   public static int Temp { get { return temp; } }
@@ -1156,15 +1273,20 @@ public static class LkMonitor {
   static void Boucle() {
     bool gOk = true, vOk = true, tOk = true; int n = 0;
     while (true) {
+      if (!Wanted) {
+        prev.Clear();
+        demande.WaitOne();
+        continue;
+      }
+      demande.Reset();
+      if (!Wanted) continue;
       try {
-        if (Wanted) {
-          if (gOk) gOk = LireGpu();
-          if (vOk) vOk = LireVram();
-          if (tOk && n % 3 == 0) tOk = LireTemp();
-          n++;
-        } else prev.Clear();
+        if (gOk) gOk = LireGpu();
+        if (vOk) vOk = LireVram();
+        if (tOk && n % 3 == 0) tOk = LireTemp();
+        n++;
       } catch (Exception ex) { Erreur = ex.Message; }
-      System.Threading.Thread.Sleep(Wanted ? 2000 : 700);
+      demande.WaitOne(2000);
     }
   }
   static string Luid(string n) { int i = n.IndexOf("luid_", StringComparison.OrdinalIgnoreCase); if (i < 0) return ""; int j = n.IndexOf("_phys", i, StringComparison.OrdinalIgnoreCase); return j > i ? n.Substring(i, j - i) : n.Substring(i); }
@@ -1211,65 +1333,93 @@ public static class LkMonitor {
 // v5.7 : taille d'un dossier (lecture seule), rapide, sans suivre les jonctions, avec un temps maximum
 public static class LkDisk {
   public static long Size(string path, int maxMs, out bool complet) {
-    complet = true; long total = 0; Stopwatch sw = Stopwatch.StartNew();
-    Stack<string> pile = new Stack<string>(); pile.Push(path);
+    complet = true;
+    long total = 0;
+    Stopwatch sw = Stopwatch.StartNew();
+    Stack<string> pile = new Stack<string>();
+    pile.Push(path);
     while (pile.Count > 0) {
-      if (sw.ElapsedMilliseconds > maxMs) { complet = false; break; }
-      string d = pile.Pop();
+      if (sw.ElapsedMilliseconds >= maxMs) { complet = false; return total; }
       try {
-        System.IO.DirectoryInfo di = new System.IO.DirectoryInfo(d);
-        foreach (System.IO.FileSystemInfo fi in di.EnumerateFileSystemInfos()) {
+        var dossier = new System.IO.DirectoryInfo(pile.Pop());
+        if (!dossier.Exists) { complet = false; continue; }
+        if ((dossier.Attributes & System.IO.FileAttributes.ReparsePoint) != 0) continue;
+        foreach (System.IO.FileSystemInfo entry in dossier.EnumerateFileSystemInfos()) {
+          if (sw.ElapsedMilliseconds >= maxMs) { complet = false; return total; }
           try {
-            if ((fi.Attributes & System.IO.FileAttributes.ReparsePoint) != 0) continue;
-            if ((fi.Attributes & System.IO.FileAttributes.Directory) != 0) pile.Push(fi.FullName);
-            else total += ((System.IO.FileInfo)fi).Length;
-          } catch { }
+            var attributs = entry.Attributes;
+            if ((attributs & System.IO.FileAttributes.ReparsePoint) != 0) continue;
+            if ((attributs & System.IO.FileAttributes.Directory) != 0) pile.Push(entry.FullName);
+            else total += ((System.IO.FileInfo)entry).Length;
+          } catch { complet = false; }
         }
-      } catch { }
+      } catch { complet = false; }
     }
     return total;
   }
-  // sous-dossiers directs les plus gros : "chemin|octets|complet" (triés)
+  // Sous-dossiers directs les plus gros : "chemin|octets|complet" (triés).
   public static string[] Top(string path, int n, int maxMs) {
-    List<KeyValuePair<string, long>> l = new List<KeyValuePair<string, long>>(); Stopwatch sw = Stopwatch.StartNew(); bool tout = true;
+    var elements = new List<Tuple<string, long, bool>>();
+    var sw = Stopwatch.StartNew();
     try {
-      foreach (string d in System.IO.Directory.GetDirectories(path)) {
-        try { if ((new System.IO.DirectoryInfo(d).Attributes & System.IO.FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
-        int reste = maxMs - (int)sw.ElapsedMilliseconds; if (reste < 50) { tout = false; break; }
-        bool c; long s = Size(d, Math.Min(reste, maxMs / 3), out c); if (!c) tout = false;
-        l.Add(new KeyValuePair<string, long>(d, s));
+      var dossier = new System.IO.DirectoryInfo(path);
+      if ((dossier.Attributes & System.IO.FileAttributes.ReparsePoint) != 0) return new string[0];
+      foreach (var enfant in dossier.EnumerateDirectories()) {
+        int reste = maxMs - (int)sw.ElapsedMilliseconds;
+        if (reste <= 0) break;
+        try {
+          if ((enfant.Attributes & System.IO.FileAttributes.ReparsePoint) != 0) continue;
+        } catch { continue; }
+        bool complet;
+        long octets = Size(enfant.FullName, Math.Min(reste, Math.Max(1, maxMs / 3)), out complet);
+        elements.Add(Tuple.Create(enfant.FullName, octets, complet));
       }
     } catch { }
-    l.Sort((a, b) => b.Value.CompareTo(a.Value));
-    List<string> r = new List<string>();
-    for (int i = 0; i < l.Count && i < n; i++) r.Add(l[i].Key + "|" + l[i].Value + "|" + (tout ? "1" : "0"));
-    return r.ToArray();
+    elements.Sort((a, b) => b.Item2.CompareTo(a.Item2));
+    List<string> resultat = new List<string>();
+    for (int i = 0; i < elements.Count && i < n; i++) {
+      var element = elements[i];
+      resultat.Add(element.Item1 + "|" + element.Item2 + "|" + (element.Item3 ? "1" : "0"));
+    }
+    return resultat.ToArray();
   }
 }
 
 // Lance un processus caché et récupère sa sortie ligne par ligne (sans bloquer l'interface)
 public class LkProc {
-  public ConcurrentQueue<string> Lines = new ConcurrentQueue<string>(); Process p; public DateTime ExitSeen = DateTime.MinValue;
+  public readonly ConcurrentQueue<string> Lines = new ConcurrentQueue<string>();
+  Process p;
+  volatile bool outputClosed, errorClosed;
+  readonly Stopwatch exitWait = new Stopwatch();
   public void Start(string file, string args) {
     ProcessStartInfo si = new ProcessStartInfo(file, args);
     si.UseShellExecute = false; si.CreateNoWindow = true; si.RedirectStandardOutput = true; si.RedirectStandardError = true; si.RedirectStandardInput = true;
     si.StandardOutputEncoding = Encoding.UTF8; si.StandardErrorEncoding = Encoding.UTF8;
     p = new Process(); p.StartInfo = si;
-    p.OutputDataReceived += (s, e) => { if (e.Data != null) Add(e.Data, ""); };
-    p.ErrorDataReceived += (s, e) => { if (e.Data != null) Add(e.Data, "[erreur] "); };
+    p.OutputDataReceived += (s, e) => { if (e.Data == null) outputClosed = true; else Add(e.Data, ""); };
+    p.ErrorDataReceived += (s, e) => { if (e.Data == null) errorClosed = true; else Add(e.Data, "[erreur] "); };
     p.Start(); try { p.StandardInput.Close(); } catch { }
     p.BeginOutputReadLine(); p.BeginErrorReadLine();
   }
   void Add(string s, string pre) {
-    foreach (string part in s.Replace("\0", "").Split('\r')) {
+    foreach (string part in s.Replace("\0", "").Split(new char[] { '\r' })) {
       string t = part.TrimEnd(); if (t.Trim().Length == 0) continue;
       if (System.Text.RegularExpressions.Regex.IsMatch(t, @"^[\s\-\\|/]+$")) continue;
       if (t.IndexOf('\u2588') >= 0 || t.IndexOf('\u2592') >= 0) continue;
       Lines.Enqueue(pre + t);
     }
   }
-  // Terminé = processus sorti depuis plus d'1,5 s (laisse le temps de vider la sortie, sans jamais bloquer)
-  public bool Done { get { if (p == null) return true; if (!p.HasExited) return false; if (ExitSeen == DateTime.MinValue) ExitSeen = DateTime.Now; return (DateTime.Now - ExitSeen).TotalSeconds > 1.5; } }
+  // Le délai sert seulement si un processus enfant garde un flux ouvert.
+  public bool Done {
+    get {
+      if (p == null) return true;
+      if (!p.HasExited) return false;
+      if (outputClosed && errorClosed) return true;
+      if (!exitWait.IsRunning) exitWait.Start();
+      return exitWait.ElapsedMilliseconds >= 1500;
+    }
+  }
+  public void Close() { if (p != null) p.Dispose(); }
   public int ExitCode { get { try { return p.ExitCode; } catch { return -1; } } }
   // v5.6 : arrête le script ET tout ce qu'il a lancé (winget, DISM, installeurs...) quand on ferme l'appli
   public void KillTree() {
@@ -1289,22 +1439,36 @@ public class LkProc {
 #         de l'appli (mêmes droits que les scripts eux-mêmes). Au moindre souci : compilation en mémoire, comme avant.
 $script:sourceUi = "compilé"
 try {
-  $shaUi = [Security.Cryptography.SHA256]::Create()
-  $empreinteUi = ([BitConverter]::ToString($shaUi.ComputeHash([Text.Encoding]::UTF8.GetBytes($codeUi + "|" + $PSVersionTable.CLRVersion + "|" + [IntPtr]::Size))) -replace '-', '').Substring(0, 20)
-  $dosCacheUi = Join-Path (Split-Path -Parent $PSCommandPath) "cache"
-  $dllUi = Join-Path $dosCacheUi "LkUi-$empreinteUi.dll"
-  if (Test-Path -LiteralPath $dllUi) {
-    try { Add-Type -Path $dllUi -ErrorAction Stop; $script:sourceUi = "cache" } catch { try { Remove-Item -LiteralPath $dllUi -Force -ErrorAction Stop } catch {} }
-  }
-  if (-not ("LkAnim" -as [type])) {
-    if (-not (Test-Path -LiteralPath $dosCacheUi)) { [void](New-Item -ItemType Directory -Path $dosCacheUi -Force -ErrorAction Stop) }
-    foreach ($vieux in @(Get-ChildItem -LiteralPath $dosCacheUi -Filter "LkUi-*.dll" -ErrorAction SilentlyContinue)) { try { Remove-Item -LiteralPath $vieux.FullName -Force -ErrorAction Stop } catch {} }
-    $tmpUi = Join-Path $dosCacheUi ("LkUi-" + [Guid]::NewGuid().ToString("N") + ".tmp")
-    Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -IgnoreWarnings -TypeDefinition $codeUi -OutputAssembly $tmpUi -OutputType Library -ErrorAction Stop
-    if ("LkAnim" -as [type]) { $script:sourceUi = "compilé" }   # déjà chargé par la compilation : on ne charge pas une 2e copie
-    else { Move-Item -LiteralPath $tmpUi -Destination $dllUi -Force -ErrorAction Stop; Add-Type -Path $dllUi -ErrorAction Stop; $script:sourceUi = "compilé (mis en cache)" }
-  }
-} catch { try { if ($tmpUi -and (Test-Path -LiteralPath $tmpUi)) { Remove-Item -LiteralPath $tmpUi -Force } } catch {} }
+  $shaDistribue = [Security.Cryptography.SHA256]::Create()
+  try {
+    $sourceNormalisee = $codeUi.Replace("`r`n", "`n")
+    $idDistribue = ([BitConverter]::ToString($shaDistribue.ComputeHash([Text.Encoding]::UTF8.GetBytes($sourceNormalisee))) -replace '-', '').Substring(0, 20)
+    $dllDistribuee = Join-Path (Split-Path -Parent $PSCommandPath) "LkUi-$idDistribue.dll"
+    if ([IO.File]::Exists($dllDistribuee)) {
+      [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dllDistribuee))
+      if ("LkAnim" -as [type]) { $script:sourceUi = "précompilé" }
+    }
+  } finally { $shaDistribue.Dispose() }
+} catch {}
+if (-not ("LkAnim" -as [type])) {
+  try {
+    $shaUi = [Security.Cryptography.SHA256]::Create()
+    try { $empreinteUi = ([BitConverter]::ToString($shaUi.ComputeHash([Text.Encoding]::UTF8.GetBytes($codeUi + "|" + $PSVersionTable.CLRVersion + "|" + [IntPtr]::Size))) -replace '-', '').Substring(0, 20) } finally { $shaUi.Dispose() }
+    $dosCacheUi = Join-Path (Split-Path -Parent $PSCommandPath) "cache"
+    $dllUi = Join-Path $dosCacheUi "LkUi-$empreinteUi.dll"
+    if (Test-Path -LiteralPath $dllUi) {
+      try { Add-Type -Path $dllUi -ErrorAction Stop; $script:sourceUi = "cache" } catch { try { Remove-Item -LiteralPath $dllUi -Force -ErrorAction Stop } catch {} }
+    }
+    if (-not ("LkAnim" -as [type])) {
+      if (-not (Test-Path -LiteralPath $dosCacheUi)) { [void](New-Item -ItemType Directory -Path $dosCacheUi -Force -ErrorAction Stop) }
+      foreach ($vieux in @(Get-ChildItem -LiteralPath $dosCacheUi -Filter "LkUi-*.dll" -ErrorAction SilentlyContinue)) { try { Remove-Item -LiteralPath $vieux.FullName -Force -ErrorAction Stop } catch {} }
+      $tmpUi = Join-Path $dosCacheUi ("LkUi-" + [Guid]::NewGuid().ToString("N") + ".tmp")
+      Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -IgnoreWarnings -TypeDefinition $codeUi -OutputAssembly $tmpUi -OutputType Library -ErrorAction Stop
+      if ("LkAnim" -as [type]) { $script:sourceUi = "compilé" }   # déjà chargé par la compilation : on ne charge pas une 2e copie
+      else { Move-Item -LiteralPath $tmpUi -Destination $dllUi -Force -ErrorAction Stop; Add-Type -Path $dllUi -ErrorAction Stop; $script:sourceUi = "compilé (mis en cache)" }
+    }
+  } catch { try { if ($tmpUi -and (Test-Path -LiteralPath $tmpUi)) { Remove-Item -LiteralPath $tmpUi -Force } } catch {} }
+}
 if (-not ("LkAnim" -as [type])) {
   $script:sourceUi = "compilé en mémoire"
   try { Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -IgnoreWarnings -ErrorAction SilentlyContinue -ErrorVariable erreursCompil -TypeDefinition $codeUi } catch { $exceptionCompil = $_ }
@@ -1329,14 +1493,16 @@ $ErrorActionPreference = "SilentlyContinue"
 # Animations : réglage enregistré dans HKCU\Software\Lukzyr (Animations = 1/0).
 # Par défaut, on suit le réglage Windows « Afficher les animations dans Windows ».
 $cleConfig = "HKCU:\Software\Lukzyr"
-$prefAnim = (Get-ItemProperty -Path $cleConfig -Name Animations -ErrorAction SilentlyContinue).Animations
+$prefs = Get-ItemProperty -Path $cleConfig -ErrorAction SilentlyContinue
+$prefAnim = $prefs.Animations
 # v5.5 : si Windows a désactivé les « effets d'animation », l'appli n'anime rien (quel que soit le réglage de l'appli)
 $script:animWindows = [LkNative]::SystemAnimations()
 $script:animAppli = if ($null -ne $prefAnim) { [bool][int]$prefAnim } else { $true }
 [LkAnim]::On = $script:animAppli -and $script:animWindows
 try { [LkAnim]::Regler([LkNative]::FrequenceActuelle()) } catch {}   # v5.15 : images calées sur l'écran (60 Hz -> 15 ms, 144 Hz -> 10 ms)
-[LkAnim]::Reduit = [bool][int]("0" + (Get-ItemProperty -Path $cleConfig -Name AnimationsReduites -ErrorAction SilentlyContinue).AnimationsReduites)
+[LkAnim]::Reduit = [bool][int]("0" + $prefs.AnimationsReduites)
 function Enregistrer-Pref($nom, $valeur) {
+  if ($VerifierInterface) { return }
   try {
     if (-not (Test-Path $cleConfig)) { [void](New-Item -Path $cleConfig -Force) }
     if ($valeur -is [int] -or $valeur -is [bool]) { Set-ItemProperty -Path $cleConfig -Name $nom -Value ([int]$valeur) -Type DWord -Force }
@@ -1344,7 +1510,6 @@ function Enregistrer-Pref($nom, $valeur) {
   } catch {}
 }
 # Thème (Theme = "clair"/"sombre") et langue (Langue = "fr"/"en", par défaut celle de Windows)
-$prefs = Get-ItemProperty -Path $cleConfig -ErrorAction SilentlyContinue
 $script:themeClair = ("$($prefs.Theme)" -eq "clair")
 $script:langue = if ("$($prefs.Langue)" -in @("fr","en")) { "$($prefs.Langue)" } elseif ((Get-UICulture).TwoLetterISOLanguageName -eq "fr") { "fr" } else { "en" }
 . (Join-Path $dir "Traductions.ps1")
@@ -1355,7 +1520,15 @@ function Version-Affichee { "v$VersionApp" + $(if ($VersionBeta) { " " + (T "bê
 function Boite($msg, $boutons = "OK", $icone = "Information") { [Windows.Forms.MessageBox]::Show($msg, "LuKZyR Optimisation", $boutons, $icone) }
 # Fonctions « Tout annuler » (sauvegarde des réglages d'origine)
 . (Join-Path $dir "Sauvegarde-Reglages.ps1")
+function Signaler-EchecSauvegarde($contexte, $detail) {
+  $nomSauvegarde = T "Sauvegarde des réglages d'origine"
+  Log "$contexte : sauvegarde impossible : $detail"
+  if (-not $TestAuto -and -not $env:LK_TEST) {
+    [void](Boite ($nomSauvegarde + " :`n`n" + $detail + "`n`n" + (T "Arrêté : rien n'a été modifié.")) "OK" "Error")
+  }
+}
 function Enregistrer-Animations([bool]$on) {
+  if ($VerifierInterface) { return }
   try {
     if (-not (Test-Path $cleConfig)) { [void](New-Item -Path $cleConfig -Force) }
     Set-ItemProperty -Path $cleConfig -Name Animations -Value ([int]$on) -Type DWord -Force
@@ -1376,44 +1549,43 @@ try {
   if ($sc -gt $scMax) { $sc = [math]::Max(0.8, [math]::Floor($scMax * 20) / 20) }
 } catch {}
 function S($v) { [int][math]::Round($v * $sc) }
-function Pt($x,$y) { New-Object Drawing.Point((S $x),(S $y)) }
-function Sz($w,$h) { New-Object Drawing.Size((S $w),(S $h)) }
+function Pt($x, $y) { [Drawing.Point]::new([int]($x * $sc), [int]($y * $sc)) }
+function Sz($w, $h) { [Drawing.Size]::new([int]($w * $sc), [int]($h * $sc)) }
 # v5.7 : polices gardées en cache (une seule police par taille / style au lieu d'une par contrôle)
 $script:polices = @{}
 function Police($px, $style = "Regular", $famille = "Segoe UI") {
   $k = "$px|$style|$famille"; $p = $script:polices[$k]
   if (-not $p) { $p = New-Object Drawing.Font($famille, [float]($px * $sc), [Drawing.FontStyle]$style, [Drawing.GraphicsUnit]::Pixel); $script:polices[$k] = $p }
   return $p }
-# v5.7 : gel du dessin d'un conteneur pendant qu'on le remplit (une seule image à la fin)
-function Geler($c, [bool]$gel) { try { if ($c -and $c.IsHandleCreated) { [LkNative]::Redraw($c, -not $gel) } } catch {} }
+# Regroupe la mise en page sans modifier la visibilité native des panneaux.
+function Geler($c, [bool]$gel) {
+  if (-not $c -or $c.IsDisposed) { return }
+  if ($gel) { $c.SuspendLayout() }
+  else { $c.ResumeLayout(); if ($c.Visible) { $c.Invalidate($true) } }
+}
 # v5.7 : vider une page en libérant vraiment les contrôles (avant : Controls.Clear() seul = handles jamais rendus)
 function Vider($pg) { $l = @($pg.Controls); $pg.Controls.Clear(); foreach ($c in $l) { try { $c.Dispose() } catch {} } }
 
 # ===================== DÉTECTION DU MATÉRIEL =====================
-# v5.2 : chaque lecture est protégée (si l'une échoue, l'appli s'ouvre quand même) et affichée sur l'écran de chargement
-$script:erreursDetection = @()
-function Lire-Wmi($quoi, [scriptblock]$code) {
-  if ($env:LK_SIMU_RAPIDE) { return $null }   # tests : simule un PC très rapide (détection instantanée)
-  # v5.15 : résultat de la lecture faite en parallèle (au plus 45 s d'attente ; sinon lecture normale ici)
-  if ($script:preLecture) {
-    try { if ($script:preLecture.H.AsyncWaitHandle.WaitOne(45000)) { $o = @($script:preLecture.PS.EndInvoke($script:preLecture.H)); if ($o.Count -and $o[0] -is [hashtable]) { $script:preRes = $o[0] } } } catch {}
-    $pl = $script:preLecture; $script:preLecture = $null
-    if ($script:preRes) { try { $pl.PS.Runspace.Close(); $pl.PS.Dispose() } catch {} }   # (si elle est bloquée, on la laisse : elle ne gêne pas)
-  }
-  if ($script:preRes -and $script:preRes.ContainsKey($quoi)) {
-    $e = $script:preRes[$quoi]
-    if (-not $e.Ok) { $script:erreursDetection += "$(T $quoi) : $($e.E)"; return $null }
-    $v = @($e.V); if ($v.Count -eq 0) { return $null } elseif ($v.Count -eq 1) { return $v[0] } else { return $v }
-  }
-  try { $ErrorActionPreference = "Stop"; & $code } catch { $script:erreursDetection += "$(T $quoi) : $($_.Exception.Message)"; $null }
+# Consomme une seule fois les résultats déjà disponibles. La collecte peut être partielle.
+$script:erreursDetection = @($erreurLectureMateriel, $erreurLectureDisques | Where-Object { $_ })
+Etape-Chargement 20 29 "Détection du matériel…"
+$script:relevesDemarrage = Recevoir-LecturesDemarrage $lecturesDemarrage $chronoMateriel
+function Lire-ReleveMateriel($quoi) {
+  if ($env:LK_SIMU_RAPIDE) { return }
+  $releve = $script:relevesDemarrage[$quoi]
+  if ($releve.Ok) { return $releve.Valeurs }
+  $message = if ($releve.Erreur) { $releve.Erreur } else { T "Lecture indisponible au démarrage." }
+  $script:erreursDetection += "$(T $quoi) : $message"
 }
+
 # v5.17 : typologie CPU / VM / RAM (fonctions de Guide-BIOS.ps1) disponible dès la détection
 try { . (Join-Path $dir "Guide-BIOS.ps1") } catch {}
 Etape-Chargement 20 30 "Détection du processeur..."
-$cpu   = Lire-Wmi "processeur" { Get-CimInstance Win32_Processor | Select-Object -First 1 }
+$cpu   = Lire-ReleveMateriel "processeur"
 if (-not $cpu) { $cpu = [pscustomobject]@{ Name = ""; Manufacturer = ""; NumberOfCores = 0; NumberOfLogicalProcessors = 0; MaxClockSpeed = 0 } }
 Etape-Chargement 30 40 "Carte graphique..."
-$tousGpu = @(Lire-Wmi "carte graphique" { Get-CimInstance Win32_VideoController } | Where-Object { $_ })
+$tousGpu = @(Lire-ReleveMateriel "carte graphique" | Where-Object { $_ })
 # Cartes dédiées / iGPU connus en premier ; les adaptateurs de base / virtuels servent de repli (plus de « GPU non détecté » à vide)
 $gpus  = @($tousGpu | Where-Object { $_.Name -notmatch '(?i)Microsoft Basic|Basic Display|Virtual Display|Remote Display|Parsec|Meta Quest|Indirect Display' })
 if (-not $gpus.Count) {
@@ -1427,11 +1599,16 @@ if (-not $gpus.Count) {
   }
 }
 # v5.3 : mémoire vidéo réelle (Win32_VideoController.AdapterRAM plafonne à 4 Go) : registre du pilote, qwMemorySize
+# Mémoire vidéo et version du pilote proviennent des mêmes clés.
+$clesPilotesGraphiques = if ($gpus.Count) {
+  Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}" -ErrorAction SilentlyContinue |
+    Where-Object { $_.PSChildName -match '^\d{4}$' } |
+    ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue }
+}
 function Vram-Go($g) {
   $lues = @()
   try {
-    foreach ($k in @(Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}" -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
-      $p = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
+    foreach ($p in $clesPilotesGraphiques) {
       $desc = "$($p.DriverDesc)"
       $ok = ($desc -eq "$($g.Name)") -or ($desc -and "$($g.Name)" -and ($desc.StartsWith("$($g.Name)".Substring(0, [math]::Min(12, "$($g.Name)".Length))) -or "$($g.Name)".StartsWith($desc.Substring(0, [math]::Min(12, $desc.Length)))))
       if (-not $ok) { continue }
@@ -1449,34 +1626,27 @@ foreach ($g in $gpus) { try { $g | Add-Member -NotePropertyName VramGo -NoteProp
 # carte dédiée (plus de mémoire vidéo) en premier
 $gpus = @($gpus | Sort-Object { -[double]$_.VramGo })
 Etape-Chargement 40 47 "Carte mère..."
-$board = Lire-Wmi "carte mère" { Get-CimInstance Win32_BaseBoard }
-$bios  = Lire-Wmi "BIOS" { Get-CimInstance Win32_BIOS }
+$board = Lire-ReleveMateriel "carte mère"
+$bios  = Lire-ReleveMateriel "BIOS"
 Etape-Chargement 47 54 "Mémoire..."
-$mems  = @(Lire-Wmi "mémoire" { Get-CimInstance Win32_PhysicalMemory } | Where-Object { $_ })
-$os    = Lire-Wmi "Windows" { Get-CimInstance Win32_OperatingSystem }
-$systeme = Lire-Wmi "PC" { Get-CimInstance Win32_ComputerSystem | Select-Object -First 1 }
+$mems  = @(Lire-ReleveMateriel "mémoire" | Where-Object { $_ })
+$os    = Lire-ReleveMateriel "Windows"
+$systeme = Lire-ReleveMateriel "PC"
 Etape-Chargement 54 62 "Disques..."
-$disks = @(Lire-Wmi "disques" { Get-PhysicalDisk } | Where-Object { $_ })
+$disks = @(Lire-ReleveMateriel "disques" | Where-Object { $_ })
 $cvWin = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
 $osVer = $cvWin.DisplayVersion
 $osNomDetect = ("$($os.Caption)" -replace '^Microsoft\s+','').Trim()
 $osLtsc = ("$osNomDetect $($cvWin.EditionID) $($cvWin.InstallationType)" -match '(?i)LTSC|LTSB|EnterpriseS|IoTEnterpriseS')
 $osHome = ("$($cvWin.EditionID)" -match '(?i)^Core|Home')
 $script:archiArm = ("$env:PROCESSOR_ARCHITECTURE" -eq "ARM64") -or ("$env:PROCESSOR_ARCHITEW6432" -eq "ARM64")
-# v5.6 : un onduleur (UPS) apparaît aussi comme « batterie » : PC portable = Windows le dit « mobile »,
-# ou vraie batterie dans un boîtier qui n'est pas un PC fixe
-$portable = [bool](Lire-Wmi "batterie" {
-  $type = 0; try { $type = [int](Get-CimInstance Win32_ComputerSystem).PCSystemType } catch {}
-  if ($type -eq 2) { return $true }
-  $bat = @(Get-CimInstance Win32_Battery | Where-Object { "$($_.Name) $($_.DeviceID)" -notmatch 'UPS|APC|Eaton|CyberPower|Back-?UPS|Onduleur|Smart-UPS' })
-  $fixe = [bool]@(@((Get-CimInstance Win32_SystemEnclosure).ChassisTypes) | Where-Object { $_ -in 3, 4, 5, 6, 7, 13, 15, 16, 24, 35 }).Count
-  [bool]$bat.Count -and -not $fixe
-})
-# v5.14 : vraie batterie (pas un onduleur), même si Windows ne dit pas « portable » : l'hibernation n'est jamais coupée
-$batterie = $portable -or [bool](Lire-Wmi "batterie" { @(Get-CimInstance Win32_Battery | Where-Object { "$($_.Name) $($_.DeviceID)" -notmatch 'UPS|APC|Eaton|CyberPower|Back-?UPS|Onduleur|Smart-UPS' }).Count })
+$energie = Lire-ReleveMateriel "batterie"
+$energieConnue = $null -ne $energie
+$portable = $energieConnue -and $energie.Portable
+$batterie = $energieConnue -and $energie.Presente
 # v5.14 : 2 cartes graphiques (puce du processeur + carte dédiée) : « carte graphique puissante pour les jeux » proposée
 $deuxGpu = @($tousGpu | Where-Object { "$($_.PNPDeviceID)" -like 'PCI\*' }).Count -ge 2
-$buildWin = 0; try { $buildWin = [int](Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion").CurrentBuild } catch {}
+$buildWin = 0; try { $buildWin = [int]$cvWin.CurrentBuild } catch {}
 
 $cpuNom = ("$($cpu.Name)" -replace '\s+',' ').Trim()
 $clsCpu = if (Get-Command Classer-Cpu -ErrorAction SilentlyContinue) { Classer-Cpu $cpu } else { $null }
@@ -1518,10 +1688,11 @@ Etape-Chargement 62 70 "Carte mère et BIOS..."
 # Détection carte mère / BIOS / UEFI / Secure Boot / TPM + texte du guide (scripts\Guide-BIOS.ps1)
 $profilBios = $null; $texteBios = ""; $matBios = $null
 try {
-  . (Join-Path $dir "Guide-BIOS.ps1")
-  $matBios = if ($env:LK_SIMU_RAPIDE) { @{} } else { Lire-MaterielBios }
+  $matBios = Lire-ReleveMateriel "guide"
+  if (-not $matBios) {
+    $matBios = [pscustomobject]@{ Cpu = $cpu; Board = $board; Bios = $bios; Gpus = $tousGpu; Mems = $mems; Systeme = $systeme; Batterie = $batterie; Chassis = $energie.Chassis }
+  }
   $profilBios = Get-ProfilBios $matBios
-  $texteBios = Get-GuideBios $matBios
 } catch { $texteBios = "Le guide personnalisé n'a pas pu être généré ($($_.Exception.Message)).`r`nUtilise le guide générique : guides\Guide-BIOS.txt" }
 
 # ===================== PILOTES OFFICIELS =====================
@@ -1562,7 +1733,11 @@ foreach ($d in $disks) {
     "Lexar"    { $pilotes += @{ Nom = "Lexar DiskMaster"; Desc = "Outils des SSD Lexar (page officielle)."; Url = "https://www.lexar.com/support/" } }
   }
 }
-$volC = Get-Volume -DriveLetter ($env:SystemDrive.Substring(0,1))
+$volC = $null
+try {
+  $lecteurSysteme = [IO.DriveInfo]::new($env:SystemDrive)
+  if ($lecteurSysteme.IsReady) { $volC = @{ SizeRemaining = $lecteurSysteme.AvailableFreeSpace; Size = $lecteurSysteme.TotalSize } }
+} catch {}
 
 # Noms courts pour les cartes de statistiques
 $cpuCourt = (($cpuNom -replace '\((R|TM)\)','' -replace '\bCPU\b|\bProcessor\b|\d+-Core|\bAMD\b|\bIntel\b','' -replace '@.*$','') -split '\s+' | Where-Object { $_ }) -join ' '
@@ -1578,10 +1753,10 @@ function Hex($h) { [Drawing.ColorTranslator]::FromHtml($h) }
 # Chaque couleur claire est différente de toutes les autres : le changement de thème en direct
 # remplace une couleur par son équivalent dans toute la fenêtre.
 $palettes = @{
-  sombre = [ordered]@{ Titre = "#0e0e13"; Fond = "#121217"; Carte = "#18181e"; CarteSurvol = "#1e1e25"; Blanc = "#ededf2"; Gris = "#8b8b9a"; Gris2 = "#6c6c7a"; Gris3 = "#565663"
-    AccentClair = "#a78bfa"; NavActif = "#1c1730"; NavSurvol = "#17171c"; Piste = "#25252d"; Piste2 = "#1f1f26"; Pouce = "#2d2d36"; Texte2 = "#c6c6d2"; BoutonTitre = "#202027"; Off = "#35353f"; Orange = "#f0a03c"; Vert = "#a594f9"; Rouge = "#f0716f"; Bord = "#24242c"; BordSurvol = "#3b3557"; Vif = "#3fe3ff" }
-  clair  = [ordered]@{ Titre = "#efeff4"; Fond = "#f7f7fa"; Carte = "#fdfdfe"; CarteSurvol = "#f1f1f5"; Blanc = "#18181f"; Gris = "#5f5f6e"; Gris2 = "#74748a"; Gris3 = "#9a9aab"
-    AccentClair = "#7c4dff"; NavActif = "#ece6ff"; NavSurvol = "#ececf1"; Piste = "#e4e4ea"; Piste2 = "#eaeaef"; Pouce = "#cdcdd8"; Texte2 = "#33333f"; BoutonTitre = "#e6e6ec"; Off = "#c9c9d4"; Orange = "#b45309"; Vert = "#6d4ce0"; Rouge = "#b91c1c"; Bord = "#e3e3eb"; BordSurvol = "#cdc2f6"; Vif = "#0e7490" }
+  sombre = [ordered]@{ Titre = "#10121b"; Fond = "#141723"; Carte = "#1b1f2e"; CarteSurvol = "#24293d"; Blanc = "#f2f4ff"; Gris = "#b9c3d9"; Gris2 = "#a6b1ca"; Gris3 = "#66718b"
+    AccentClair = "#c6b6ff"; NavActif = "#2b2546"; NavSurvol = "#1a1d2d"; Piste = "#353c54"; Piste2 = "#292e42"; Pouce = "#49516e"; Texte2 = "#c8d1e7"; BoutonTitre = "#282d40"; Off = "#383b4f"; Orange = "#f3aa55"; Vert = "#a994ff"; Rouge = "#fb8993"; Bord = "#2e354c"; BordSurvol = "#554879"; Vif = "#6cdcf2" }
+  clair  = [ordered]@{ Titre = "#edf0f8"; Fond = "#f5f7fc"; Carte = "#fdfdff"; CarteSurvol = "#f0f1f9"; Blanc = "#171c30"; Gris = "#475371"; Gris2 = "#596680"; Gris3 = "#7b86a1"
+    AccentClair = "#5835b4"; NavActif = "#e9e2ff"; NavSurvol = "#e4e9f5"; Piste = "#cbd2e3"; Piste2 = "#dce1ee"; Pouce = "#a4afca"; Texte2 = "#323e5a"; BoutonTitre = "#e0e5f2"; Off = "#8b96af"; Orange = "#934504"; Vert = "#6041c5"; Rouge = "#ad253a"; Bord = "#d8deeb"; BordSurvol = "#b7a6ee"; Vif = "#126d83" }
 }
 function Charger-Palette($clair) {
   $pl = $palettes[$(if ($clair) { "clair" } else { "sombre" })]
@@ -1597,9 +1772,9 @@ Charger-Palette $script:themeClair
 [LkBadge]::Light = $script:themeClair
 [LkCard]::BordDefaut = $cBord; [LkCard]::BordSurvolDefaut = $cBordSurvol
 # v5.7 : rendu lissé (WS_EX_COMPOSITED) désactivable dans Paramètres (pris en compte au prochain démarrage)
-[LkCard]::Compose = -not ("$((Get-ItemProperty -Path $cleConfig -Name RenduLisse -ErrorAction SilentlyContinue).RenduLisse)" -eq "0")
-$cAccent  = Hex "#8c52ff"
-$cAccent2 = Hex "#5468ff"   # v5.7 : départ du dégradé des boutons principaux (bleu du logo, texte blanc lisible)
+[LkCard]::Compose = -not ("$($prefs.RenduLisse)" -eq "0")
+$cAccent  = Hex "#704adc"
+$cAccent2 = Hex "#4d54c8"   # départ du dégradé des boutons principaux
 $cCyan    = Hex "#12e0ff"
 
 # ===================== FENÊTRE =====================
@@ -1608,6 +1783,7 @@ Etape-Chargement 70 80 "Préparation de l'interface..."
 $largeurNav = 232
 $f = New-Object Windows.Forms.Form
 $f.Text = "LuKZyR Optimisation"
+$f.Add_HandleCreated({ if ("LkIdentiteAppli" -as [type]) { [LkIdentiteAppli]::EnregistrerFenetre($this.Handle, $racine) } })
 $f.ClientSize = Sz (1000 + $largeurNav) 660
 $f.StartPosition = "CenterScreen"
 $f.FormBorderStyle = "None"
@@ -1688,37 +1864,39 @@ $groupes = [ordered]@{
   performance = @{ Nom = "Performance"; Pages = @("perf", "session") }
   nettoyage   = @{ Nom = "Nettoyage"; Pages = @("nettoyage") }
   applis      = @{ Nom = "Applications"; Pages = @("applis") }
-  systeme     = @{ Nom = "Système"; Pages = @("demarrage", "reseau", "espace", "sysoutils", "reparer") }
+  systeme     = @{ Nom = "Système"; Pages = @("demarrage", "reseau", "espace", "explorateur", "sysoutils", "reparer") }
   materiel    = @{ Nom = "Matériel"; Pages = @("infos", "diagnostic", "pilotes", "sante", "bios") }
   journal     = @{ Nom = "Journal"; Pages = @("journal") }
   parametres  = @{ Nom = "Paramètres"; Pages = @("parametres") }
 }
 $groupeDe = @{}; $derniere = @{}
 foreach ($g in $groupes.Keys) { foreach ($pg in $groupes[$g].Pages) { $groupeDe[$pg] = $g }; $derniere[$g] = $groupes[$g].Pages[0] }
-$nomsSousPages = @{ perf = "Réglages"; session = "Session de jeu"; espace = "Espace disque"; infos = "Mon PC"; demarrage = "Démarrage"; reseau = "Réseau"; sysoutils = "Réparation et sécurité"; pilotes = "Pilotes"; sante = "Santé"; bios = "BIOS"; reparer = "Réparer"; diagnostic = "Diagnostic" }
+$nomsSousPages = @{ perf = "Réglages"; session = "Session de jeu"; espace = "Espace disque"; infos = "Mon PC"; demarrage = "Démarrage"; reseau = "Réseau"; explorateur = "Explorateur"; sysoutils = "Réparation et sécurité"; pilotes = "Pilotes"; sante = "Santé"; bios = "BIOS"; reparer = "Réparer"; diagnostic = "Diagnostic" }
 
 # v5.8 : navigation de la barre latérale (une entrée par section + raccourci « Session de jeu »)
-$fNav = Police 13.5 "Bold"; $fNavActif = Police 13.5 "Bold"
+$fNav = Police 13.5; $fNavActif = Police 13.5 "Bold"
 $onglets = [ordered]@{}
 function Element-Nav($cle, $icone, $texte, $y) {
   $n = New-Object LkNav; $n.Text = (T $texte); $n.Icon = $icone; $n.Font = $fNav; $n.ActiveFont = $fNavActif; $n.IconSize = [float](19 * $sc); $n.Radius = S 10
   $n.Location = Pt 12 $y; $n.Size = Sz 208 40; $n.ForeColor = $cGris; $n.ActiveFore = $cBlanc; $n.HoverFill = $cNavSurvol; $n.ActiveFill = $cNavActif; $n.Tag = $cle
+  $n.AccessibleName = $n.Text
   $n.Add_Click({ if ($this.Tag -eq "session") { Afficher "session" } else { Afficher-Groupe $this.Tag } })
   $nav.Controls.Add($n); $script:onglets[$cle] = $n
 }
 $defNav = @(
-  @("accueil", "home", "Accueil"), @("performance", "zap", "Performance"), @("session", "gamepad", "Session de jeu"),
-  @("nettoyage", "sparkles", "Nettoyage"), @("applis", "grid", "Applications"), @("systeme", "sliders", "Système"),
-  @("materiel", "cpu", "Matériel"), @("journal", "list", "Journal")
+  @("accueil", "home", "Accueil"), @("performance", "nav-performance", "Performance"), @("session", "gamepad", "Session de jeu"),
+  @("nettoyage", "nav-clean", "Nettoyage"), @("applis", "grid", "Applications"), @("systeme", "sliders", "Système"),
+  @("materiel", "cpu", "Matériel"), @("journal", "nav-journal", "Journal")
 )
 $yNav = 124
 foreach ($d in $defNav) { Element-Nav $d[0] $d[1] $d[2] $yNav; $yNav += 42 }
 # Encadré « Tout est annulable »
 $boiteAnn = New-Object LkCard; $boiteAnn.Fill = $cCarte; $boiteAnn.Radius = S 12; $boiteAnn.Location = Pt 12 474; $boiteAnn.Size = Sz 208 112
-[void](Lbl $boiteAnn "Tout est annulable" 14 11 180 20 (Police 12.5 "Bold") $cBlanc $cCarte)
+[void](Lbl $boiteAnn "Sauvegarde des réglages" 14 11 180 20 (Police 12.5 "Bold") $cBlanc $cCarte)
 [void](Lbl $boiteAnn "Point de restauration + sauvegarde avant chaque changement." 14 32 184 34 (Police 11) $cGris $cCarte)
 $bAnnNav = New-Object LkButton; $bAnnNav.Text = (T "Tout annuler"); $bAnnNav.Icon = "undo"; $bAnnNav.Font = Police 12 "Bold"; $bAnnNav.Radius = S 9
 $bAnnNav.Location = Pt 12 70; $bAnnNav.Size = Sz 184 32; $bAnnNav.Fill = $cCarteSurvol; $bAnnNav.HoverFill = $cNavActif; $bAnnNav.ForeColor = $cBlanc
+$bAnnNav.Border = $cBord
 $bAnnNav.Add_Click({ Tout-Annuler })
 $boiteAnn.Controls.Add($bAnnNav); $nav.Controls.Add($boiteAnn)
 $tip.SetToolTip($bAnnNav, (T "Remet les réglages modifiés par LuKZyR à leur valeur d'origine."))
@@ -1729,8 +1907,11 @@ $souligne = New-Object LkIndicator; $souligne.Visible = $false   # v5.8 : plus d
 $main = New-Object LkPanel
 $main.Location = Pt $largeurNav 56; $main.Size = Sz 1000 604; $main.BackColor = $cFond
 $f.Controls.Add($main)
-$h1  = Lbl $main "" 32 18 600 32 (Police 22 "Bold") $cBlanc $cFond
-$sub = Lbl $main "" 33 52 650 20 (Police 13) $cGris $cFond
+$hIcon = Icone $main "" 32 15 50 50 26 $cAccentClair $cFond -Puce $cAccentClair
+$hIcon.ShowChip = $true; $hIcon.Radius = S 13; $hIcon.Stroke = 1.9
+$h1  = Lbl $main "" 96 11 760 38 (Police 26 "Bold") $cBlanc $cFond
+$h1.UseCompatibleTextRendering = $true
+$sub = Lbl $main "" 97 50 871 22 (Police 13) $cGris $cFond
 
 # Zone des pages de section (le Tableau de bord a son propre panneau plein écran)
 $zone = New-Object LkPanel
@@ -1743,7 +1924,7 @@ foreach ($g in $groupes.Keys) {
   $bp = New-Object LkPanel; $bp.Location = Pt 0 0; $bp.Size = Sz 936 34; $bp.BackColor = $cFond; $bp.Visible = $false
   $xc = 0
   foreach ($pg in $groupes[$g].Pages) {
-    $b = New-Object LkButton; $b.Font = Police 12.5 "Bold"; $b.Radius = S 16; $b.Text = (T $nomsSousPages[$pg]); $b.Tag = $pg
+    $b = New-Object LkButton; $b.Font = Police 12.5 "Bold"; $b.Radius = S 9; $b.Text = (T $nomsSousPages[$pg]); $b.Tag = $pg
     $w = [math]::Ceiling((Largeur $b.Text $b.Font) / $sc) + 34
     $b.Location = Pt $xc 0; $b.Size = Sz $w 32; $b.Fill = $cFond; $b.HoverFill = $cCarteSurvol; $b.ForeColor = $cGris
     $b.Add_Click({ Afficher $this.Tag })
@@ -1753,6 +1934,7 @@ foreach ($g in $groupes.Keys) {
 }
 
 $pages = [ordered]@{}
+$script:pageParPanneau = @{}
 $toggles = New-Object System.Collections.ArrayList
 function NouvellePage($nom, $titre, $sousTitre, [switch]$Defile, $Construire = $null) {
   $multi = $groupes[$groupeDe[$nom]].Pages.Count -gt 1
@@ -1761,86 +1943,95 @@ function NouvellePage($nom, $titre, $sousTitre, [switch]$Defile, $Construire = $
   $p.BackColor = $cFond; $p.Visible = $false
   $zone.Controls.Add($p)
   $script:pages[$nom] = @{ Panel = $p; Titre = $titre; Sous = $sousTitre; Construire = $Construire; Construite = $false; Haut = $p.Top }
-  if ($Defile) { $p.Content.BackColor = $cFond; return $p.Content } else { return $p }
+  $script:pageParPanneau[$p] = $nom
+  if ($Defile) {
+    $script:pageParPanneau[$p.Content] = $nom
+    $p.Content.BackColor = $cFond
+    return $p.Content
+  }
+  return $p
 }
-function Afficher-Groupe($g) { Afficher $derniere[$g] }
+function Afficher-Groupe($g) {
+  # La barre latérale a déjà un raccourci distinct pour « Session de jeu ».
+  if ($g -eq "performance") { Afficher "perf"; return }
+  Afficher $derniere[$g]
+}
 # v5.1 : l'onglet actif (gras + soulignement) est mis à jour TOUT DE SUITE et la barre redessinée
 # immédiatement, avant de construire la page : il ne dépend plus de la fin d'une animation.
-function Maj-Onglets($g, [bool]$anime) {
+function Maj-Onglets($g) {
   # v5.8 : entrée active de la barre latérale + fil d'Ariane (« Système › Espace disque »)
   $cle = if ($script:pageActive -eq "session") { "session" } else { $g }
   foreach ($k in $onglets.Keys) { $onglets[$k].Active = ($k -eq $cle) }
   $pa = $script:pageActive
   $lFil.Text = if ($g -eq "accueil") { "" } else { (T $groupes[$g].Nom) + $(if ($groupes[$g].Pages.Count -gt 1 -and $nomsSousPages[$pa]) { "  ›  " + (T $nomsSousPages[$pa]) } else { "" }) }
-  $nav.Update()
 }
 function Afficher($nom, [switch]$Forcer) {
-  if ($tip) { $tip.Active = $false; $tip.Active = $true }   # v5.1 : pas de bulle d'aide oubliée d'une autre page
   $ancienne = $script:pageActive
   if ($ancienne -eq $nom -and -not $Forcer) { return }
   if (-not $pages.Contains($nom)) { return }
+  if ($tip) { $tip.Active = $false; $tip.Active = $true }
   $script:pageActive = $nom
+  if ($nom -eq "perf") { Maj-EtatHibernation }
   $g = $groupeDe[$nom]; $derniere[$g] = $nom; $script:groupeActif = $g
   $info = $pages[$nom]; $nouv = $info.Panel
-  Maj-Onglets $g ([bool]$ancienne -and [LkAnim]::On)
+  Maj-Onglets $g
   $accueil = ($nom -eq "accueil")
   # Pages lues sur le système : construites au 1er affichage (la lecture longue se fait en arrière-plan)
   if ($info.Construire -and -not $info.Construite) { $info.Construite = $true; try { & $info.Construire } catch { Log "Erreur page $nom : $($_.Exception.Message)" } }
   if ($nom -eq "session") { try { Maj-Session } catch { Log "Session de jeu : $($_.Exception.Message)" } }
   if ($nom -eq "perf" -and -not $script:verifsLancees) { $script:verifsLancees = $true; try { Lancer-Verifs } catch { Log "Vérifications : $($_.Exception.Message)" } }
-  $anime = [LkAnim]::On -and $ancienne -and $ancienne -ne $nom -and $f.Visible
-  [LkFade]::StopAll(); $script:fondu = $null
-  $gel = $f.Visible -and $main.IsHandleCreated
-  if ($gel) { [LkNative]::Redraw($main, $false) }
+  $anime = [LkAnim]::On -and -not [LkAnim]::Reduit -and -not [LkAnim]::Pause -and $ancienne -and $ancienne -ne $nom -and $f.Visible
+  Geler $main $true
   try {
-    $main.SuspendLayout()
-    foreach ($c in $h1, $sub, $zone, $barreBas) { if ($c) { $c.Visible = -not $accueil } }
-    if ($script:listeRech) { $script:listeRech.Visible = $false }
+    foreach ($clePage in $pages.Keys) {
+      if ($clePage -ne $nom) { $pages[$clePage].Panel.Visible = $false }
+    }
+    foreach ($c in $hIcon, $h1, $sub, $zone) { if ($c) { $c.Visible = -not $accueil } }
+    $barreBas.Visible = $true
+    if ($script:listeRech) { Fermer-Recherche }
     if ($accueil) { $nouv.Left = 0; $nouv.Visible = $true; $nouv.BringToFront() }
     else {
-      $pages["accueil"].Panel.Visible = $false
       foreach ($k in $barresPastilles.Keys) { $barresPastilles[$k].Visible = ($k -eq $g) }
       if ($barresPastilles.ContainsKey($g)) {
         foreach ($pg in $groupes[$g].Pages) {
           $b = $pastilles[$pg]
-          if ($pg -eq $nom) { $b.Fill = $cAccent; $b.Fill2 = $cAccent2; $b.HoverFill = Hex "#7a40ee"; $b.ForeColor = [Drawing.Color]::White } else { $b.Fill = $cFond; $b.Fill2 = [Drawing.Color]::Empty; $b.HoverFill = $cCarteSurvol; $b.ForeColor = $cGris }
+          if ($pg -eq $nom) {
+            $b.Fill = $cNavActif; $b.HoverFill = $cNavActif; $b.ForeColor = $cAccentClair; $b.Border = $cBordSurvol
+          } else {
+            $b.Fill = $cFond; $b.HoverFill = $cCarteSurvol; $b.ForeColor = $cGris; $b.Border = $cBord
+          }
           $b.Invalidate()
         }
       }
       $nouv.Left = 0; $nouv.Visible = $true; $nouv.BringToFront()
-      foreach ($k in @($pages.Keys)) { if ($k -ne $nom -and $k -ne "accueil") { $pages[$k].Panel.Visible = $false; $pages[$k].Panel.Left = 0 } }
+      $cleNav = if ($nom -eq "session") { "session" } else { $g }
+      $hIcon.Text = $onglets[$cleNav].Icon
       $h1.Text = (T $info.Titre); $sub.Text = (T $info.Sous)
     }
+    $barreBas.BringToFront()
     $banniere.Visible = $script:banniereOn -and -not $accueil
-    $main.ResumeLayout()
-    # v5.7 : la page est « photographiée » pendant que le dessin est gelé : la 1re image affichée est déjà celle de l'animation
-    if ($anime) { try { $fd = [LkFade]::Get($nouv.Parent); if ($fd.Prepare($nouv, $cFond, (S 10))) { $script:fondu = $fd } } catch {} }
+    $sub.ForeColor = $cGris
+    $departTitre = if ($anime -and -not $accueil) { [LkAnim]::Mix($cBlanc, $cAccentClair, 0.55) } else { $cBlanc }
+    [LkAnim]::FadeFore($h1, $departTitre, $cBlanc, $(if ($anime -and -not $accueil) { 135 } else { 0 }))
   } finally {
-    if ($gel) { [LkNative]::Redraw($main, $true) }
+    Geler $main $false
   }
-  # Le titre reste lisible pendant le fondu (il part du gris, jamais de la couleur du fond)
-  $h1.ForeColor = $cBlanc; $sub.ForeColor = $cGris
-  if ($anime) {
-    if ($script:fondu) { $script:fondu.Play(230, 26) }
-    if (-not $accueil) { [LkAnim]::FadeFore($h1, $cGris, $cBlanc, 200) }
-  }
-  $script:pageVueA = Get-Date
   try { Maj-Moniteur } catch {}
 }
 
-# Badges : SÛR (gris) / NON RÉVERSIBLE (gris, cadenas) / AVANCÉ (orange) / DÉFINITIF (rouge)
+# Badges : SÛR (vert) / NON RÉVERSIBLE (ardoise) / AVANCÉ (ambre) / DÉFINITIF (rouge)
 # v5.6 : « NON RÉVERSIBLE » = sans risque pour Windows, mais « Tout annuler » ne peut pas le défaire
 # (applis supprimées ou installées, fichiers effacés, réparation) : plus de fausse promesse de réversibilité.
 $badges = @{
-  s = @{ Texte = "SÛR"; Clair = "#9a9aae"; Fonce = "#6b6b80"; Icone = "shield-check" }
-  n = @{ Texte = "NON RÉVERSIBLE"; Clair = "#9a9aae"; Fonce = "#6b6b80"; Icone = "lock" }
-  a = @{ Texte = "AVANCÉ"; Clair = "#f5a524"; Fonce = "#c2410c"; Icone = "alert" }
-  d = @{ Texte = "DÉFINITIF"; Clair = "#f87171"; Fonce = "#dc2626"; Icone = "lock" }
-  hi = @{ Texte = "IMPACT ÉLEVÉ"; Clair = "#f5a524"; Fonce = "#c2410c"; Icone = "zap" }
-  mo = @{ Texte = "IMPACT MOYEN"; Clair = "#a78bfa"; Fonce = "#6d28d9"; Icone = "gauge" }
-  lo = @{ Texte = "IMPACT FAIBLE"; Clair = "#9a9aae"; Fonce = "#6b6b80"; Icone = "check" }
+  s = @{ Texte = "SÛR"; Clair = "#83e4bf"; Fonce = "#126446"; Icone = "risk-safe" }
+  n = @{ Texte = "NON RÉVERSIBLE"; Clair = "#c0cee6"; Fonce = "#425370"; Icone = "risk-locked" }
+  a = @{ Texte = "AVANCÉ"; Clair = "#ffd286"; Fonce = "#8b4b06"; Icone = "risk-advanced" }
+  d = @{ Texte = "DÉFINITIF"; Clair = "#ffabb4"; Fonce = "#a3253c"; Icone = "risk-permanent" }
+  hi = @{ Texte = "IMPACT ÉLEVÉ"; Clair = "#ffd286"; Fonce = "#8b4b06"; Icone = "zap" }
+  mo = @{ Texte = "IMPACT MOYEN"; Clair = "#d0baff"; Fonce = "#5e37a8"; Icone = "gauge" }
+  lo = @{ Texte = "IMPACT FAIBLE"; Clair = "#c0cee6"; Fonce = "#425370"; Icone = "check" }
 }
-$fBadge = Police 9.5 "Regular"   # v5.13 : plus de gras (SÛR, NON RÉVERSIBLE, AVANCÉ, DÉFINITIF, badges d'impact)
+$fBadge = Police 10.5 "Bold"
 $aidesBadge = @{
   s = "SÛR : réversible avec « Tout annuler »."
   n = "NON RÉVERSIBLE : sans risque pour Windows, mais « Tout annuler » ne peut pas le défaire (applis supprimées ou installées, fichiers effacés)."
@@ -1850,11 +2041,12 @@ $aidesBadge = @{
   mo = "Impact estimé MOYEN : programme assez lourd lancé avec Windows."
   lo = "Impact estimé FAIBLE : petit programme, peu de différence au démarrage."
 }
+function Largeur-Badge($type) { [LkBadge]::RequiredWidth((T $badges[$type].Texte), $fBadge, (S 22)) }
 function Badge($parent, $type, $x, $y) {
-  $bd = New-Object LkBadge; $bd.Text = (T $badges[$type].Texte); $bd.Font = $fBadge; $bd.Radius = S 5
+  $bd = New-Object LkBadge; $bd.Text = (T $badges[$type].Texte); $bd.Font = $fBadge; $bd.Radius = S 6
   $bd.Accent = Hex $badges[$type].Clair; $bd.AccentLight = Hex $badges[$type].Fonce
-  $bd.Icon = $badges[$type].Icone; $bd.IconSize = [float](11 * $sc)
-  $bd.Location = New-Object Drawing.Point($x, $y); $bd.Size = New-Object Drawing.Size(((Largeur $bd.Text $fBadge) + (S 26)), (S 18))
+  $bd.Icon = $badges[$type].Icone
+  $bd.Location = New-Object Drawing.Point($x, $y); $bd.Size = New-Object Drawing.Size((Largeur-Badge $type), (S 22))
   $parent.Controls.Add($bd); return $bd
 }
 
@@ -1866,17 +2058,19 @@ function Ligne($page, $y, $titre, $desc, $actif = $true, $couleur = $null, $cle 
   $c = New-Object LkCard; $c.Fill = $cCarte; $c.HoverFill = $cCarteSurvol; $c.Radius = S 12
   $c.Location = Pt $X $y; $c.Size = Sz $W $h; $c.Cursor = "Hand"
   $fT = Police 14 "Bold"
-  $wBadge = if ($Badge) { [math]::Ceiling(((Largeur (T $badges[$Badge].Texte) $fBadge) + (S 26)) / $sc) + 6 } else { 0 }
+  $wBadge = if ($Badge) { [math]::Ceiling((Largeur-Badge $Badge) / $sc) + 8 } else { 0 }
   $wMax = $W - 18 - 72 - $wBadge
   foreach ($tp in 13, 12) { if (([math]::Ceiling((Largeur (T $titre) $fT) / $sc) + 4) -gt $wMax) { $fT = Police $tp "Bold" } }
   $wT = [math]::Min($wMax, [math]::Ceiling((Largeur (T $titre) $fT) / $sc) + 4)
-  $t = Lbl $c $titre 18 11 $wT 22 $fT $(if ($couleur) { $couleur } else { $cBlanc }) $cCarte
+  $t = Lbl $c $titre 18 10 $wT 24 $fT $(if ($couleur) { $couleur } else { $cBlanc }) $cCarte; $t.TextAlign = "MiddleLeft"
   $els = @($c, $t)
-  if ($Badge) { $bd = Badge $c $Badge (S (18 + $wT + 6)) (S 13); $els += $bd }
-  $d = Lbl $c $desc 18 34 ($W - 96) $(if ($Badge) { 34 } else { 18 }) (Police 12) $cGris $cCarte
+  if ($Badge) { $bd = Badge $c $Badge ($t.Right + (S 8)) (S 11); $els += $bd }
+  $d = Lbl $c $desc 18 34 ($W - 96) $(if ($Badge) { 40 } else { 18 }) (Police 12.5) $cGris $cCarte
+  if ($Badge) { $d.UseCompatibleTextRendering = $true; $d.AutoEllipsis = $false }
   $els += $d
   $sw = New-Object LkToggle; $sw.Size = Sz 44 24; $sw.Location = Pt ($W - 62) ([int](($h - 24) / 2)); $sw.OffColor = $cOff
   if ($couleur) { $sw.OnColor = $couleur }
+  $sw.AccessibleName = (T $titre)
   $sw.Checked = $actif; $sw.Tag = @{ Titre = $titre; Cle = $cle; Badge = $Badge; Desc = $desc }
   $sw.Add_CheckedChanged({ Confirmer-Risque $this; MajCompteur })
   $c.Controls.Add($sw)
@@ -1889,9 +2083,10 @@ function Ligne($page, $y, $titre, $desc, $actif = $true, $couleur = $null, $cle 
   # Bulle d'aide : description complète + ce que veut dire le badge
   $aide = (T $titre) + "`n" + (T $desc)
   if ($Badge) { $aide += "`n`n" + (T $aidesBadge[$Badge]) }
+  $sw.AccessibleDescription = $aide
   foreach ($el in @($els) + @($sw)) { $tip.SetToolTip($el, $aide) }
-  $c.Tag = @{ Toggle = $sw; Titre = $titre }
-  $page.Controls.Add($c); if (-not $Hors) { [void]$script:toggles.Add($sw) }
+  $c.Tag = @{ Toggle = $sw; Titre = $titre; Description = $d }
+  $page.Controls.Add($c); if (-not $Hors) { [void]$script:toggles.Add($sw); $script:index = $null }
   return $sw
 }
 # Activer une option AVANCÉ / DÉFINITIF à la main demande une confirmation (pas pendant le choix d'un profil)
@@ -1912,7 +2107,7 @@ function G-Option($g, $titre, $desc, $badge, $actif, $cle, $couleur = $null) {
   return $sw
 }
 function Section($page, $y, $texte) {
-  $s = New-Object LkSection; $s.Text = (T $texte); $s.Font = Police 10.5 "Bold"; $s.ForeColor = $cGris; $s.BackColor = $cFond; $s.Line = $cPiste2
+  $s = New-Object LkSection; $s.Text = (T $texte); $s.Font = Police 11.5 "Bold"; $s.ForeColor = $cTexte2; $s.BackColor = $cFond; $s.Line = $cPiste2
   $s.Location = Pt 2 ($y + 4); $s.Size = Sz 918 20; $page.Controls.Add($s); $script:derniereSection = $s
 }
 # Carte-action : icône + titre + description (+ contrôle à droite), cliquable
@@ -1987,13 +2182,14 @@ function Bouton($parent, $texte, $x, $y, $w, $h, [switch]$Principal, $Couleur = 
 # ===================== MATÉRIEL > MON PC =====================
 $pInfos = NouvellePage "infos" "Matériel" "Composants détectés sur ce PC." -Defile
 $osNom = ("$($os.Caption)" -replace '^Microsoft\s+','').Trim()
+if (-not $osNom) { $osNom = if ($buildWin -ge 22000) { "Windows 11" } elseif ($buildWin) { "Windows 10" } else { "Windows" } }
 $infos = @(
   @("PROCESSEUR", $cpuNom),
   @("CARTE GRAPHIQUE", $(if ($gpus.Count) { ($gpus | ForEach-Object { "$($_.Name)" + $(if ($_.VramGo -gt 0) { " · $($_.VramGo) $uGo" } else { "" }) }) -join "`n" } else { T "Non détectée" })),
   @("CARTE MÈRE", ((("$cmMarque $cmModele".Trim() | ForEach-Object { if ($_) { $_ } else { T "Non communiquée" } }) + "`nBIOS $($bios.SMBIOSBIOSVersion)"))),
   @("MÉMOIRE", ("$ramGo $uGo $ramType".Trim() + $(if ($ramMhz) { "`n$ramMhz MHz" } else { "" }))),
   @("STOCKAGE", $(($disks | ForEach-Object { "$($_.FriendlyName) · $([math]::Round($_.Size/1GB)) $uGo $(if ("$($_.MediaType)" -match 'SSD|HDD') { $_.MediaType })".Trim() }) -join "`n")),
-  @("SYSTÈME", ("$osNom $osVer".Trim() + "`n$($env:SystemDrive) $([math]::Round($volC.SizeRemaining/1GB)) $(T 'Go libres sur') $([math]::Round($volC.Size/1GB)) $uGo" + $(if ($portable) { "`n" + (T "PC portable") } else { "" })))
+  @("SYSTÈME", ("$osNom $osVer".Trim() + $(if ($volC) { "`n$($env:SystemDrive) $([math]::Round($volC.SizeRemaining/1GB)) $(T 'Go libres sur') $([math]::Round($volC.Size/1GB)) $uGo" }) + $(if ($portable) { "`n" + (T "PC portable") } else { "" })))
 )
 $iconesInfos = @("cpu", "monitor", "plug", "memory", "drive", "shield-check")
 for ($i = 0; $i -lt $infos.Count; $i++) {
@@ -2021,8 +2217,7 @@ function Info-PiloteGpu($g) {
   try { $d = $g.DriverDate; if ($d -is [datetime]) { $r.Date = $d } elseif ("$d" -match '^(\d{8})') { $r.Date = [datetime]::ParseExact($matches[1], "yyyyMMdd", $null) } } catch {}
   if ($r.Date) { $r.Age = [int]((Get-Date) - $r.Date).TotalDays }
   try {
-    foreach ($k in @(Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}" -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
-      $p = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
+    foreach ($p in $clesPilotesGraphiques) {
       if ("$($p.DriverDesc)" -ne "$($g.Name)") { continue }
       if ($p.RadeonSoftwareVersion) { $r.Logiciel = "AMD Software Adrenalin $($p.RadeonSoftwareVersion)" }
       break
@@ -2060,10 +2255,99 @@ if (-not $pilotes.Count) { [void](Lbl $pP "Aucun pilote spécifique détecté su
 # Fichier HTML (lisible, à envoyer pour avoir de l'aide) + même contenu en texte, sur le Bureau.
 # Ne contient ni mot de passe, ni clé de licence, ni fichier personnel.
 function Encoder-Html($s) { [Net.WebUtility]::HtmlEncode("$s") }
+function Construire-RapportHtml($sections, $synthese, $pc, $date, $version, $pied) {
+  $html = New-Object Text.StringBuilder
+  $titre = T "Rapport système"
+  $lang = if ($script:langue -eq "en") { "en" } else { "fr" }
+  [void]$html.AppendLine('<!doctype html><html lang="' + $lang + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + (Encoder-Html "$titre · $pc") + '</title>')
+  [void]$html.AppendLine(@'
+<style>
+  :root{color-scheme:dark;--base:#10131e;--panel:#1a2030;--line:#303951;--text:#f2f4ff;--muted:#b3bdd5;--accent:#c6b6ff}
+  *{box-sizing:border-box}
+  html{scroll-padding-top:22px}
+  body{margin:0;background:var(--base);color:var(--text);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+  .wrap{max-width:1320px;margin-inline:auto;padding-inline:clamp(18px,4vw,50px)}
+  .hero{padding-block:38px 34px;border-bottom:1px solid var(--line);background:radial-gradient(ellipse at 84% 0%,#382960,transparent 55%),linear-gradient(120deg,#192c3c,#161b2c 63%)}
+  .brand{color:#bcdbf5;font-size:13px;font-weight:700;letter-spacing:.05em}
+  h1{margin:10px 0 16px;font-size:clamp(31px,4.2vw,55px);line-height:1.08;letter-spacing:-.04em}
+  .meta{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0;color:var(--muted);font-size:13px}
+  .meta div{display:flex;flex-wrap:wrap;gap:.5rem}
+  dt,dd{margin:0}
+  .meta dd{font-weight:600;color:var(--text);overflow-wrap:anywhere}
+  .overview{padding-top:28px}
+  .overview h2,.toc h2{margin:0 0 12px;font-size:14px;color:var(--muted)}
+  .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0}
+  .tile{min-width:0;border:1px solid var(--line);border-radius:14px;padding:15px 16px;background:var(--panel)}
+  .tile dt{color:var(--accent);font-weight:650;font-size:12px}
+  .tile dd{margin-top:5px;overflow-wrap:anywhere;font-size:16px;font-weight:670;line-height:1.38}
+  .body{display:grid;grid-template-columns:218px minmax(0,1fr);gap:24px;align-items:start;margin-block:32px 0}
+  .toc{position:sticky;top:22px;border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:15px 11px}
+  .toc h2{margin-left:9px}
+  .toc ul{margin:0;padding:0;list-style:none}
+  .toc a{display:block;padding:7px 9px;border-radius:7px;font-size:13px;color:var(--text);text-decoration:none}
+  .toc a:hover,.toc a:focus-visible{background:#30314b;color:var(--accent)}
+  .toc a:focus-visible{outline:2px solid var(--accent)}
+  .reports{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+  .card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+  .card:target{border-color:var(--accent);box-shadow:0 0 0 2px #c6b6ff30}
+  .wide{grid-column:1/-1}
+  .card h2{margin:0;padding:13px 16px 12px;border-bottom:1px solid var(--line);color:var(--accent);font-size:15px;line-height:1.4}
+  table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}
+  th,td{padding:9px 12px;vertical-align:top;overflow-wrap:anywhere}
+  th{padding-left:16px;width:38%;color:var(--muted);font-weight:500}
+  td{padding-right:16px}
+  tr:not(:last-child)>*{border-bottom:1px solid #2b3347}
+  .empty{margin:12px 16px;color:var(--muted);font-size:13px}
+  footer{margin-top:26px;padding-block:16px 24px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+  @media(max-width:1000px){.body{grid-template-columns:minmax(0,1fr);gap:16px}.toc{position:static}.toc ul{display:flex;flex-wrap:wrap;gap:2px 5px}}
+  @media(max-width:680px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.reports{grid-template-columns:minmax(0,1fr)}.hero{padding-block:24px}.body{margin-top:22px}.toc a{padding:5px 7px}}
+  @media print{
+    :root{color-scheme:light;--base:#fff;--panel:#fff;--line:#cbd0d9;--text:#121827;--muted:#373f50;--accent:#37266a}
+    .wrap{max-width:100%;padding-inline:0}.hero{padding:0 0 12px;background:none}.brand{color:var(--accent)}h1{font-size:27px;margin:5px 0 10px}
+    .overview{padding-top:12px}.tile{padding:8px}.tile dd{font-size:12px}.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+    .body{display:block;margin-top:14px}.reports{display:block}.toc{display:none}
+    .card{margin-bottom:10px}.card h2{break-after:avoid-page}.card:target{box-shadow:none}
+    tr{break-inside:avoid}tr:not(:last-child)>*{border-color:var(--line)}th,td{padding:5px 10px}
+  }
+</style>
+'@)
+  [void]$html.AppendLine('</head><body><header class="hero"><div class="wrap"><div class="brand">LuKZyR Optimisation</div><h1>' + (Encoder-Html $titre) + '</h1><dl class="meta">')
+  foreach ($info in @(@((T "Nom du PC"), $pc), @((T "Date du rapport"), $date), @((T "Version"), $version))) {
+    [void]$html.AppendLine('<div><dt>' + (Encoder-Html $info[0]) + '</dt><dd>' + (Encoder-Html $info[1]) + '</dd></div>')
+  }
+  [void]$html.AppendLine('</dl></div></header><main class="wrap"><section class="overview"><h2>' + (Encoder-Html (T "En un coup d’œil")) + '</h2><dl class="tiles">')
+  foreach ($item in $synthese) {
+    [void]$html.AppendLine('<div class="tile"><dt>' + (Encoder-Html $item[0]) + '</dt><dd>' + (Encoder-Html $item[1]) + '</dd></div>')
+  }
+  [void]$html.AppendLine('</dl></section><div class="body"><nav class="toc" aria-labelledby="sommaire"><h2 id="sommaire">' + (Encoder-Html (T "Dans ce rapport")) + '</h2><ul>')
+  $titres = @($sections.Keys | Where-Object { $_ -ne "LuKZyR Optimisation" })
+  for ($i = 0; $i -lt $titres.Count; $i++) {
+    [void]$html.AppendLine('<li><a href="#rubrique-' + $i + '">' + (Encoder-Html $titres[$i]) + '</a></li>')
+  }
+  [void]$html.AppendLine('</ul></nav><div class="reports">')
+  $larges = @((T "Stockage"), (T "Réglages appliqués par LuKZyR"), (T "Applis au démarrage"), (T "Diagnostic"), (T "Réglages d'autres optimiseurs"))
+  for ($i = 0; $i -lt $titres.Count; $i++) {
+    $k = $titres[$i]; $classe = if ($k -in $larges) { "card wide" } else { "card" }
+    [void]$html.AppendLine('<section class="' + $classe + '" id="rubrique-' + $i + '"><h2>' + (Encoder-Html $k) + '</h2>')
+    if ($sections[$k].Count) {
+      [void]$html.AppendLine('<table><tbody>')
+      foreach ($ln in $sections[$k]) {
+        [void]$html.AppendLine('<tr><th scope="row">' + (Encoder-Html $ln[0]) + '</th><td>' + (Encoder-Html $ln[1]) + '</td></tr>')
+      }
+      [void]$html.AppendLine('</tbody></table>')
+    } else { [void]$html.AppendLine('<p class="empty">' + (Encoder-Html (T "Aucune donnée disponible.")) + '</p>') }
+    [void]$html.AppendLine('</section>')
+  }
+  [void]$html.AppendLine('</div></div><footer>' + (Encoder-Html $pied) + '</footer></main></body></html>')
+  return $html.ToString()
+}
 function Exporter-Rapport {
   try {
+    $maintenant = Get-Date; $date = $maintenant.ToString("dd/MM/yyyy HH:mm")
+    $version = "$(Version-Affichee) (build $VersionInterne)"
+    $pc = $env:COMPUTERNAME
     $S = [ordered]@{}
-    $S["LuKZyR Optimisation"] = @(@((T "Version"), "$(Version-Affichee) (build $VersionInterne)"), @((T "Date du rapport"), (Get-Date -Format "dd/MM/yyyy HH:mm")), @((T "Nom du PC"), $env:COMPUTERNAME))
+    $S["LuKZyR Optimisation"] = @(@((T "Version"), $version), @((T "Date du rapport"), $date), @((T "Nom du PC"), $pc))
     $S[(T "Processeur")] = @(@((T "Modèle"), $cpuNom), @((T "Cœurs / threads"), "$($cpu.NumberOfCores) / $($cpu.NumberOfLogicalProcessors)"), @((T "Fréquence de base"), "$($cpu.MaxClockSpeed) MHz"))
     $lg = @()
     foreach ($g in $gpus) {
@@ -2074,7 +2358,15 @@ function Exporter-Rapport {
     $S[(T "Carte graphique")] = $lg
     $S[(T "Carte mère et BIOS")] = @(@((T "Modèle"), "$cmMarque $cmModele".Trim()), @("BIOS", "$($bios.SMBIOSBIOSVersion)" + $(if ($bios.ReleaseDate) { " (" + ([datetime]$bios.ReleaseDate).ToString("dd/MM/yyyy") + ")" } else { "" })))
     $lm = @(, @((T "Total"), ("$ramGo $uGo $ramType".Trim() + $(if ($ramMhz) { " · $ramMhz MHz" } else { "" }))))
-    foreach ($m in $mems) { $lm += , @("$($m.DeviceLocator)", ("$([math]::Round([double]$m.Capacity / 1GB)) $uGo · $("$($m.Manufacturer)".Trim()) $("$($m.PartNumber)".Trim()) · $($m.ConfiguredClockSpeed) MHz")) }
+    $indexRam = 0
+    foreach ($m in $mems) {
+      $indexRam++
+      $slot = "$($m.DeviceLocator)".Trim()
+      $barrette = (T "Barrette {0}") -f $indexRam
+      if (-not $slot) { $slot = $barrette }
+      elseif (@($mems | Where-Object { "$($_.DeviceLocator)".Trim() -eq $slot }).Count -gt 1) { $slot += " · $barrette" }
+      $lm += , @($slot, ("$([math]::Round([double]$m.Capacity / 1GB)) $uGo · $("$($m.Manufacturer)".Trim()) $("$($m.PartNumber)".Trim()) · $($m.ConfiguredClockSpeed) MHz"))
+    }
     $S[(T "Mémoire")] = $lm
     $ld = @()
     foreach ($d in $disks) { $ld += , @("$($d.FriendlyName)", ("$([math]::Round($d.Size / 1GB)) $uGo · $($d.MediaType) · $($d.BusType) · " + (T "état") + " : $($d.HealthStatus)")) }
@@ -2082,13 +2374,14 @@ function Exporter-Rapport {
     $S[(T "Stockage")] = $ld
     $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue
     $boot = $null; try { $boot = [datetime]$os.LastBootUpTime } catch {}
-    $S["Windows"] = @(@((T "Édition"), "$osNom $osVer".Trim()), @("Build", "$($cv.CurrentBuild).$($cv.UBR)"), @((T "Démarré le"), $(if ($boot) { $boot.ToString("dd/MM/yyyy HH:mm") } else { "-" })), @((T "Type"), $(if ($portable) { T "PC portable" } else { T "PC fixe" })))
+    $S["Windows"] = @(@((T "Édition"), "$osNom $osVer".Trim()), @("Build", "$($cv.CurrentBuild).$($cv.UBR)"), @((T "Démarré le"), $(if ($boot) { $boot.ToString("dd/MM/yyyy HH:mm") } else { "-" })), @((T "Type"), $(if ($portable) { T "PC portable" } elseif ($energieConnue) { T "PC fixe" } else { T "Non communiqué" })))
     $fr = $null; try { $fr = [LkNative]::Frequences() } catch {}
     $ecr = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $planTxt = "$(& powercfg.exe /getactivescheme 2>$null)"; if ($planTxt -match '\((.+)\)\s*$') { $planTxt = $matches[1] }
     $S[(T "Écran et alimentation")] = @(@((T "Écran principal"), ("$($ecr.Width) x $($ecr.Height)" + $(if ($fr -and $fr[0] -gt 1) { " · $($fr[0]) Hz (" + (T "max") + " $($fr[1]) Hz)" } else { "" }))), @((T "Plan d'alimentation"), $planTxt))
     $tc = if ($script:tempsLhm.Cpu) { "$($script:tempsLhm.Cpu) °C" } elseif ([LkMonitor]::Temp -gt 0) { "$([LkMonitor]::Temp) °C" } else { T "non lue (ouvre LibreHardwareMonitor pour l'avoir)" }
     $S[(T "Températures")] = @(@("CPU", $tc), @("GPU", $(if ($script:tempsLhm.Gpu) { "$($script:tempsLhm.Gpu) °C" } else { "-" })))
+    $S[(T "Session de jeu")] = @(, @((T "État"), $(if (Session-Active) { T "en cours" } else { T "aucune" })))
     $lr = @(); $res = @(); try { $res = @(Resume-Sauvegarde) } catch {}
     $der = "$((Get-ItemProperty -Path $cleConfig -Name DerniereOptimisation -ErrorAction Ignore).DerniereOptimisation)"
     $lr += , @((T "Dernière optimisation"), $(if ($der) { $der } else { T "jamais" }))
@@ -2099,7 +2392,6 @@ function Exporter-Rapport {
     if ($script:demarrage) { foreach ($el in $script:demarrage) { $ldm += , @("$($el.Nom)", ($(if ($el.Actif) { T "actif" } else { T "désactivé" }) + " · " + (T "impact") + " " + (T "$($el.Impact)"))) } }
     else { $ldm += , @("-", (T "Ouvre Système > Démarrage une fois pour l'ajouter au rapport.")) }
     $S[(T "Applis au démarrage")] = $ldm
-    $S[(T "Session de jeu")] = @(, @((T "État"), $(if (Session-Active) { T "en cours" } else { T "aucune" })))
     # v5.14 : diagnostic du matériel et réglages laissés par d'autres optimiseurs (lus en arrière-plan au démarrage)
     $ldg = @()
     if ($script:diagRes) { foreach ($it in @($script:diagItems)) { $ldg += , @("$($it.Titre)", ("$($it.Statut) · $($it.Detail)" + $(if ($it.Conseil) { " · " + (T "À faire") + " : " + (T $it.Conseil) } else { "" }))) } }
@@ -2114,27 +2406,29 @@ function Exporter-Rapport {
     } else { $lrp += , @("-", (T "Ouvre Système > Réparer une fois pour l'ajouter au rapport.")) }
     $S[(T "Réglages d'autres optimiseurs")] = $lrp
 
-    $nom = "LuKZyR-rapport-" + (Get-Date -Format "yyyyMMdd-HHmm")
+    $synthese = @(
+      @((T "Processeur"), $(if ($cpuCourt) { $cpuCourt } elseif ($cpuNom) { $cpuNom } else { "—" })),
+      @((T "Carte graphique"), $(if ($gpuNom) { $gpuNom } else { T "Non détectée" })),
+      @((T "Mémoire"), $(if ($ramGo) { "$ramGo $uGo $ramType".Trim() } else { "—" })),
+      @("Windows", "$osNom $osVer".Trim())
+    )
+    $nom = "LuKZyR-rapport-" + $maintenant.ToString("yyyyMMdd-HHmmss")
     $dos = if ($env:LK_TEST -or $TestAuto) { $dossierJournal } else { [Environment]::GetFolderPath("Desktop") }
     if (-not (Test-Path -LiteralPath $dos)) { [void](New-Item -ItemType Directory -Path $dos -Force) }
     $fHtml = Join-Path $dos "$nom.html"; $fTxt = Join-Path $dos "$nom.txt"
     $sbT = New-Object Text.StringBuilder
     [void]$sbT.Append("LuKZyR Optimisation - " + (T "Rapport système") + "`r`n" + ("=" * 60) + "`r`n")
-    $sbH = New-Object Text.StringBuilder
-    [void]$sbH.Append('<!DOCTYPE html><html lang="' + $script:langue + '"><head><meta charset="utf-8"><title>' + (Encoder-Html ((T "Rapport système") + " - $env:COMPUTERNAME")) + '</title><style>')
-    [void]$sbH.Append('body{margin:0;background:#0f0f14;color:#e8e8f0;font:14px "Segoe UI",Arial,sans-serif}header{padding:28px 40px;background:linear-gradient(90deg,#12e0ff22,#7c3aed33);border-bottom:1px solid #24242c}h1{margin:0;font-size:24px}h1 span{background:linear-gradient(90deg,#12e0ff,#8b5cf6);-webkit-background-clip:text;color:transparent}header p{margin:6px 0 0;color:#9a9aae}main{max-width:980px;margin:0 auto;padding:24px 40px 48px}section{background:#18181f;border:1px solid #24242c;border-radius:12px;margin:0 0 16px;padding:16px 20px}h2{margin:0 0 10px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#a78bfa}table{width:100%;border-collapse:collapse}td{padding:5px 0;border-top:1px solid #22222a;vertical-align:top}tr:first-child td{border-top:0}td:first-child{width:34%;color:#9a9aae;padding-right:16px}footer{color:#6b6b80;font-size:12px;text-align:center;padding-bottom:24px}')
-    [void]$sbH.Append('</style></head><body><header><h1><span>LuKZyR</span> ' + (Encoder-Html (T "Rapport système")) + '</h1><p>' + (Encoder-Html "$env:COMPUTERNAME · $(Get-Date -Format 'dd/MM/yyyy HH:mm') · $(Version-Affichee) (build $VersionInterne)") + '</p></header><main>')
     foreach ($k in $S.Keys) {
-      [void]$sbT.Append("`r`n[$k]`r`n"); [void]$sbH.Append('<section><h2>' + (Encoder-Html $k) + '</h2><table>')
-      foreach ($ln in $S[$k]) { [void]$sbT.Append(("  {0,-28} {1}" -f $ln[0], $ln[1]) + "`r`n"); [void]$sbH.Append('<tr><td>' + (Encoder-Html $ln[0]) + '</td><td>' + (Encoder-Html $ln[1]) + '</td></tr>') }
-      [void]$sbH.Append('</table></section>')
+      [void]$sbT.Append("`r`n[$k]`r`n")
+      foreach ($ln in $S[$k]) { [void]$sbT.Append(("  {0,-28} {1}" -f $ln[0], $ln[1]) + "`r`n") }
     }
     $pied = T "Rapport en lecture seule : aucun mot de passe, aucune clé de licence, aucun fichier personnel."
-    [void]$sbT.Append("`r`n$pied`r`n"); [void]$sbH.Append('</main><footer>' + (Encoder-Html $pied) + '</footer></body></html>')
+    [void]$sbT.Append("`r`n$pied`r`n")
     $u8 = New-Object Text.UTF8Encoding $true
-    [IO.File]::WriteAllText($fHtml, $sbH.ToString(), $u8); [IO.File]::WriteAllText($fTxt, $sbT.ToString(), $u8)
+    $html = Construire-RapportHtml $S $synthese $pc $date $version $pied
+    [IO.File]::WriteAllText($fHtml, $html, $u8); [IO.File]::WriteAllText($fTxt, $sbT.ToString(), $u8)
     Log ((T "Rapport système exporté") + " : $fHtml (+ .txt)")
-    if (-not $env:LK_TEST -and -not $TestAuto) { try { Start-Process $fHtml } catch { Ouvrir-Dossier $dos } }
+    if (-not $env:LK_TEST -and -not $TestAuto -and -not $VerifierInterface) { try { Start-Process $fHtml -ErrorAction Stop } catch { Ouvrir-Dossier $dos } }
   } catch {
     Log ((T "Rapport système impossible") + " : $($_.Exception.Message)")
     if (-not $env:LK_TEST) { [void](Boite ((T "Rapport système impossible") + " :`n$($_.Exception.Message)") "OK" "Error") }
@@ -2144,13 +2438,6 @@ function Exporter-Rapport {
 # ===================== NETTOYAGE & CONFIDENTIALITÉ =====================
 $pN = NouvellePage "nettoyage" "Nettoyage et confidentialité" "Windows plus léger, moins de pubs et de suivi. Store, Xbox, Defender et Windows Update restent intacts." -Defile
 $gN = Grille $pN
-G-Section $gN "WINDOWS PLUS LÉGER"
-$swDebloat  = G-Option $gN "Débloat Windows" "Applis inutiles retirées pour tous les comptes du PC (réinstallables via le Store), pubs, Bing, widgets." "n" $true "debloat"
-$swCopilot  = G-Option $gN "Supprimer Copilot" "Retire l'appli Copilot (réinstallable via le Store) et masque son bouton." "n" $false "copilot"
-$swOneDrive = G-Option $gN "Désinstaller OneDrive" "Tes fichiers déjà synchronisés restent sur le PC." "d" $false "onedrive"
-$swEdge     = G-Option $gN "Désinstaller Microsoft Edge" "Garde WebView2. Fait après l'installation de Brave." "d" $false "edge" $cOrange
-G-Section $gN "CONFIDENTIALITÉ"
-$swTelem    = G-Option $gN "Réduire la télémétrie" "Données de diagnostic au minimum, service DiagTrack arrêté." "s" $true "telemetrie"
 
 # ===================== APPLICATIONS =====================
 $pAp = NouvellePage "applis" "Applications" "Installées depuis leurs sources officielles (winget). Décochées = rien ne se passe." -Defile
@@ -2179,49 +2466,55 @@ G-Fin $gA
 
 # ===================== PERFORMANCE =====================
 Etape-Chargement 80 88 $null
-$pO = NouvellePage "perf" "Performance" "Jeu, processeur, mémoire et affichage. Tout est annulable avec « Tout annuler »." -Defile
+$pO = NouvellePage "perf" "Performance" "Jeu, affichage, alimentation et démarrage. Tout est annulable avec « Tout annuler »." -Defile
 # Clé, titre, description, actif par défaut, badge, page / section
 $optims = @(
   @("ModeJeu",           "Mode Jeu", "Windows donne la priorité au jeu, enregistrement en arrière-plan coupé.", $true, "s", "perf", "JEU"),
   @("PrioriteJeux",      "Priorité aux jeux", "Effet faible : un peu moins de processeur réservé aux tâches de fond. Pas de gain d'images/s garanti.", $true, "s", "perf", "JEU"),
-  @("GpuJeux",           "Carte graphique puissante pour les jeux", "PC à 2 cartes graphiques : tes jeux Steam et Epic utilisent la carte dédiée. Tes choix déjà faits sont gardés.", $false, "s", "perf", "JEU"),
-  @("PlanifGPU",         "Planification GPU accélérée", "Moins de latence en jeu (après redémarrage).", $true, "s", "perf", "JEU"),
   @("Souris",            "Souris sans accélération", "Visée plus précise, mouvement 1:1.", $true, "s", "perf", "JEU"),
-  @("JeuxFenetres",      "Optimisations des jeux en fenêtre", "Moins de latence en plein écran fenêtré, HDR auto possible.", $true, "s", "perf", "JEU"),
-  @("VRR",               "Optimisations VRR (FreeSync / G-Sync)", "Fréquence variable aussi pour les jeux qui ne la gèrent pas.", $true, "s", "perf", "JEU"),
-  @("PlanEquilibre",     "Plan d'alimentation Utilisation normale", "Conseillé pour Ryzen : mêmes performances en jeu, moins de chaleur.", $false, "s", "perf", "PROCESSEUR ET ALIMENTATION"),
-  @("Alimentation",      "Plan d'alimentation Performances élevées", "Gain faible (0 à 2 %), un peu plus de chaleur. Ignoré sur PC portable.", $true, "s", "perf", "PROCESSEUR ET ALIMENTATION"),
-  @("ModeAlimPerf",      "Mode d'alimentation « Meilleures performances »", "Windows 11, sur secteur : le processeur monte plus vite en fréquence. Gain faible. Va avec le plan Utilisation normale.", $false, "s", "perf", "PROCESSEUR ET ALIMENTATION"),
-  @("Hibernation",       "Désactiver l'hibernation", "Libère plusieurs Go sur C: et coupe le démarrage rapide. Jamais sur un PC avec batterie.", $false, "s", "perf", "PROCESSEUR ET ALIMENTATION"),
-  @("VBS",               "Désactiver VBS / intégrité de la mémoire", "Gain variable (souvent faible), un peu moins de sécurité. Peut rester actif avec Hyper-V ou WSL2.", $false, "a", "perf", "MÉMOIRE ET SÉCURITÉ"),
-  @("Transparence",      "Désactiver la transparence", "Effets visuels plus légers.", $true, "s", "perf", "AFFICHAGE"),
+  @("GpuJeux",           "Carte graphique puissante pour les jeux", "PC à 2 cartes graphiques : tes jeux Steam et Epic utilisent la carte dédiée. Tes choix déjà faits sont gardés.", $false, "s", "perf", "GRAPHIQUES ET AFFICHAGE"),
+  @("PlanifGPU",         "Planification GPU accélérée", "Peut réduire la latence en jeu.", $true, "s", "perf", "GRAPHIQUES ET AFFICHAGE"),
+  @("JeuxFenetres",      "Optimisations des jeux en fenêtre", "Moins de latence en plein écran fenêtré, HDR auto possible.", $true, "s", "perf", "GRAPHIQUES ET AFFICHAGE"),
+  @("VRR",               "Optimisations VRR (FreeSync / G-Sync)", "Fréquence variable aussi pour les jeux qui ne la gèrent pas.", $true, "s", "perf", "GRAPHIQUES ET AFFICHAGE"),
+  @("Transparence",      "Désactiver la transparence", "Effets visuels plus légers.", $true, "s", "perf", "GRAPHIQUES ET AFFICHAGE"),
+  @("AnimationsFenetre", "Réduire les animations des fenêtres", "Retire l’animation de réduction et d’agrandissement pour ce compte. Prend effet à la prochaine connexion.", $false, "s", "perf", "EFFETS VISUELS DE WINDOWS"),
+  @("AnimationsBarre", "Réduire les animations de la barre des tâches", "Retire les animations des icônes de la barre des tâches pour ce compte. Prend effet à la prochaine connexion.", $false, "s", "perf", "EFFETS VISUELS DE WINDOWS"),
+  @("PlanEquilibre",     "Plan d'alimentation Utilisation normale", "Conseillé pour Ryzen : mêmes performances en jeu, moins de chaleur.", $false, "s", "perf", "ALIMENTATION ET VEILLE"),
+  @("Alimentation",      "Plan d'alimentation Performances élevées", "Gain faible (0 à 2 %), un peu plus de chaleur. Ignoré sur PC portable.", $true, "s", "perf", "ALIMENTATION ET VEILLE"),
+  @("ModeAlimPerf",      "Mode d'alimentation « Meilleures performances »", "Windows 11, sur secteur : le processeur monte plus vite en fréquence. Gain faible. Va avec le plan Utilisation normale.", $false, "s", "perf", "ALIMENTATION ET VEILLE"),
+  @("Hibernation",       "Hibernation", "Libère de l’espace et coupe le démarrage rapide.", $false, "s", "perf", "ALIMENTATION ET VEILLE"),
   @("DelaiDemarrage",    "Applis de démarrage sans délai", "Windows lance tes applis de démarrage sans attendre 10 secondes.", $true, "s", "perf", "DÉMARRAGE ET ARRIÈRE-PLAN"),
   @("EdgeArrierePlan",   "Edge sans préchargement", "Edge ne démarre plus avec Windows et ne reste plus ouvert une fois fermé.", $true, "s", "perf", "DÉMARRAGE ET ARRIÈRE-PLAN"),
   @("AppsArrierePlan",   "Bloquer les applis du Store en arrière-plan", "Un peu moins de mémoire utilisée. Certaines notifications peuvent arriver en retard.", $false, "a", "perf", "DÉMARRAGE ET ARRIÈRE-PLAN"),
-  @("OptimDistribution", "Désactiver l'Optimisation de la distribution", "Windows ne partage plus tes mises à jour avec d'autres PC (moins de bande passante).", $true, "s", "nettoyage", "CONFIDENTIALITÉ"),
-  @("NettoyageTemp",     "Nettoyage des fichiers temporaires", "Vide les dossiers Temp de Windows et de l'utilisateur (fichiers effacés).", $true, "n", "nettoyage", "FICHIERS"),
-  @("CachesShaders",     "Nettoyage des caches shaders et miniatures", "Vide les caches de shaders (DirectX, NVIDIA, AMD, Intel) et les miniatures / icônes de l'Explorateur. Les premiers lancements de jeu peuvent recompiler les shaders (un court gel). Cache uniquement : sans risque, mais non annulable.", $false, "n", "nettoyage", "FICHIERS"),
-  @("AssistantStockage", "Assistant de stockage", "Nettoyage automatique des fichiers inutiles.", $true, "s", "nettoyage", "FICHIERS"),
-  @("WinSxS",            "Nettoyage des composants Windows", "Supprime les anciennes versions des composants (5 à 15 min). Mises à jour toujours désinstallables.", $false, "n", "nettoyage", "FICHIERS"),
+  @("NettoyageTemp",     "Nettoyage des fichiers temporaires", "Vide les dossiers Temp de Windows et de l'utilisateur (fichiers effacés).", $true, "n", "nettoyage", "FICHIERS ET CACHES"),
+  @("AssistantStockage", "Assistant de stockage", "Nettoyage automatique des fichiers inutiles.", $true, "s", "nettoyage", "FICHIERS ET CACHES"),
+  @("CachesShaders",     "Nettoyage des caches shaders et miniatures", "Vide les caches de shaders (DirectX, NVIDIA, AMD, Intel) et les miniatures / icônes de l'Explorateur. Les premiers lancements de jeu peuvent recompiler les shaders (un court gel). Cache uniquement : sans risque, mais non annulable.", $false, "n", "nettoyage", "FICHIERS ET CACHES"),
+  @("WinSxS",            "Nettoyage des composants Windows", "Supprime les anciennes versions des composants (5 à 15 min). Mises à jour toujours désinstallables.", $false, "n", "nettoyage", "ENTRETIEN WINDOWS"),
+  @("OptimDistribution", "Désactiver l'Optimisation de la distribution", "Windows ne partage plus tes mises à jour avec d'autres PC (moins de bande passante).", $true, "s", "reseau", "MISES À JOUR ET BANDE PASSANTE"),
   @("TRIM",              "TRIM des SSD", "Garde les SSD rapides.", $true, "s", "sysoutils", "STOCKAGE"),
   @("OptimLecteurs",     "Optimiser les lecteurs", "Réactive l'optimisation hebdomadaire de Windows si elle a été coupée, et retrim des SSD tout de suite.", $true, "s", "sysoutils", "STOCKAGE"),
-  @("Reparation",        "Réparation DISM + SFC", "Vérifie et répare les fichiers Windows (environ 15 min).", $false, "n", "sysoutils", "RÉPARATION")
+  @("ExplorateurRecents", "Masquer les fichiers récents", "Allège l’accueil de l’Explorateur en masquant la liste des fichiers récents. Réversible pour ce compte.", $false, "s", "explorateur", "EXPLORATEUR DE FICHIERS"),
+  @("ExplorateurFrequents", "Masquer les dossiers fréquents", "Allège l’accueil de l’Explorateur en masquant les dossiers suggérés. Les dossiers épinglés restent visibles.", $false, "s", "explorateur", "EXPLORATEUR DE FICHIERS"),
+  @("Reparation",        "Réparation DISM + SFC", "Vérifie et répare les fichiers Windows (environ 15 min).", $false, "n", "sysoutils", "RÉPARATION"),
+  @("VBS",               "Désactiver VBS / intégrité de la mémoire", "Gain variable (souvent faible), un peu moins de sécurité. Peut rester actif avec Hyper-V ou WSL2.", $false, "a", "sysoutils", "SÉCURITÉ WINDOWS")
 )
 # v5.14 : « carte graphique par jeu » seulement s'il y a 2 cartes graphiques (sinon rien à choisir : pas affiché)
 if (-not $deuxGpu) { $optims = @($optims | Where-Object { $_[0] -ne "GpuJeux" }) }
 $gO = Grille $pO
-$grilles = @{ perf = $gO; nettoyage = $gN }
 function Placer-Optims($pageCle, $grille) {
   $sect = $null
   foreach ($o in @($optims | Where-Object { $_[5] -eq $pageCle })) {
-    if ($o[6] -ne $sect) { $sect = $o[6]; if ($pageCle -ne "nettoyage" -or $sect -ne "CONFIDENTIALITÉ") { G-Section $grille $sect } }
+    if ($o[6] -ne $sect) { $sect = $o[6]; G-Section $grille $sect }
     if ($o[0] -eq "CachesShaders") {
       G-Fin $grille
       $swC = Ligne $grille.Page $grille.Y $o[1] $o[2] $o[3] $null "optim:$($o[0])" -X 0 -W 920 -Badge $o[4]
-      $bC = Bouton $swC.Parent "Nettoyer" 690 13 148 36 -Principal
+      $bC = Bouton $swC.Parent "Nettoyer" 0 0 148 36 -Principal
+      # Utilise les dimensions mises à l'échelle pour aligner les centres au pixel près.
+      $bC.Left = $swC.Left - (S 20) - $bC.Width
+      $bC.Top = $swC.Top + [int][math]::Floor(($swC.Height - $bC.Height) / 2)
       $bC.Add_Click({ Nettoyer-CachesMaintenant })
       $descC = @($swC.Parent.Controls | Where-Object { $_ -is [Windows.Forms.Label] -and $_.Top -ge (S 28) }) | Select-Object -First 1
-      if ($descC) { $descC.Width = S 660 }
+      if ($descC) { $descC.Width = $bC.Left - (S 12) - $descC.Left }
       $grille.Y += 84
       continue
     }
@@ -2231,6 +2524,19 @@ function Placer-Optims($pageCle, $grille) {
 }
 Placer-Optims "perf" $gO
 Placer-Optims "nettoyage" $gN
+$oCleanmgr = LigneOption $pN $gN.Y 0xEA99 "Nettoyage de disque Windows" "Ouvre l'outil Windows pour vider la corbeille, les anciennes mises à jour, etc."
+foreach ($el in $oCleanmgr.Elements) { $el.Add_Click({ Start-Process cleanmgr }) }
+$gN.Y += 70
+G-Section $gN "APPLICATIONS PRÉINSTALLÉES"
+[void](G-Option $gN "Débloat Windows" "Applis inutiles retirées pour tous les comptes du PC (réinstallables via le Store), pubs, Bing, widgets." "n" $true "debloat")
+[void](G-Option $gN "Supprimer Copilot" "Retire l'appli Copilot (réinstallable via le Store) et masque son bouton." "n" $false "copilot")
+[void](G-Option $gN "Désinstaller OneDrive" "Tes fichiers déjà synchronisés restent sur le PC." "d" $false "onedrive")
+[void](G-Option $gN "Désinstaller Microsoft Edge" "Garde WebView2. Fait après l'installation de Brave." "d" $false "edge" $cOrange)
+G-Section $gN "ANTIVIRUS ET VPN TIERS"
+[void](G-Option $gN "Désinstaller antivirus / VPN tiers" "McAfee, Norton et ExpressVPN. Retire leur protection ou leur VPN." "d" $false "logicielstiers" $cOrange)
+G-Section $gN "CONFIDENTIALITÉ"
+[void](G-Option $gN "Réduire la télémétrie" "Données de diagnostic au minimum, service DiagTrack arrêté." "s" $true "telemetrie")
+G-Fin $gN
 # v5.5 : un seul plan d'alimentation à la fois ; Edge absent => réglage grisé
 $swOpt = @{}; foreach ($sw in $toggles) { if ("$($sw.Tag.Cle)" -like "optim:*") { $swOpt[$sw.Tag.Cle] = $sw } }
 $swOpt["optim:Alimentation"].Add_CheckedChanged({ if ($this.Checked) { $swOpt["optim:PlanEquilibre"].Checked = $false } })
@@ -2246,7 +2552,36 @@ function Rendre-Indispo($sw, $texte) {
 }
 $script:edgePresent = [bool](@("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { $_ -and (Test-Path $_) })
 if (-not $script:edgePresent) { Rendre-Indispo $swOpt["optim:EdgeArrierePlan"] "Edge n'est pas installé : rien à régler." }
-if ($batterie) { Rendre-Indispo $swOpt["optim:Hibernation"] "PC avec batterie : l'hibernation reste active (elle protège ton travail quand la batterie est vide)." }
+# Ligne d’état séparée de la case : celle-ci sélectionne une action à appliquer,
+# elle ne représente pas l’état actuel de Windows.
+function Note-Reglage($sw, $texte, $couleur) {
+  $desc = $sw.Parent.Tag.Description
+  $desc.Height = S 20
+  $desc.AutoEllipsis = $true
+  $note = Lbl $sw.Parent $texte 18 54 360 17 (Police 10 "Bold") $couleur $cCarte
+  $tip.SetToolTip($note, (T $texte))
+  return $note
+}
+$script:lRedemarrageGPU = Note-Reglage $swOpt["optim:PlanifGPU"] "Redémarrage requis" $cOrange
+$swOpt["optim:PlanifGPU"].AccessibleDescription += " · " + (T "Redémarrage requis")
+$swHiber = $swOpt["optim:Hibernation"]
+$swHiber.Tag.ActionPlan = "Désactiver l'hibernation"
+$swHiber.AccessibleName = T $swHiber.Tag.ActionPlan
+if (-not $energieConnue -or $batterie) {
+  $raison = if ($batterie) { "Protégée sur ce PC avec batterie." } else { "Protégée : état de la batterie inconnu." }
+  Rendre-Indispo $swHiber $raison
+  $swHiber.AccessibleDescription = T $raison
+}
+$script:lEtatHibernation = Note-Reglage $swHiber "Windows : état inconnu" $cTexte2
+function Maj-EtatHibernation {
+  if (-not $script:lEtatHibernation) { return }
+  $valeur = Lire-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Power" "HibernateEnabled"
+  $etat = if ($null -eq $valeur) { "Windows : état inconnu" } elseif ($valeur -eq 0) { "Windows : désactivée" } else { "Windows : activée" }
+  $script:lEtatHibernation.Text = T $etat
+  $sw = $swOpt["optim:Hibernation"]
+  $sw.AccessibleDescription = (T $etat) + " · " + $sw.Parent.Tag.Description.Text
+  foreach ($el in @($sw, $sw.Parent, $sw.Parent.Tag.Description, $script:lEtatHibernation)) { $tip.SetToolTip($el, $sw.AccessibleDescription) }
+}
 if ($buildWin -and $buildWin -lt 22000) { Rendre-Indispo $swOpt["optim:ModeAlimPerf"] "Windows 11 seulement : non disponible sur ce Windows." }
 # v5.5 : VÉRIFICATIONS (lecture seule, rien n'est modifié) + raccourcis vers le bon réglage
 G-Fin $gO; $gO.Y += 12; Section $pO $gO.Y "VÉRIFICATIONS (RIEN N'EST MODIFIÉ)"; $gO.Y += 32
@@ -2268,10 +2603,6 @@ Ligne-Verif "antilag" 0xE945 "Radeon Anti-Lag" "Lecture..." "Explications" {
 Ligne-Verif "ndd" 0xE7BA "Ne pas déranger en jeu" "Notifications coupées automatiquement quand un jeu est en plein écran." "Ouvrir" { Ouvrir-Reglage "ms-settings:notifications" }
 Ligne-Verif "index" 0xE721 "Indexation de la recherche" "Exclure tes dossiers de jeux de l'indexation évite des lectures disque inutiles." "Ouvrir" { Ouvrir-Reglage "ms-settings:cortana-windowssearch" }
 Ligne-Verif "anim" 0xE74D "Effets d'animation de Windows" "Lecture..." "Ouvrir" { Ouvrir-Reglage "ms-settings:easeofaccess-visualeffects" }
-# Outil Windows (pas un réglage) : Nettoyage de disque
-$oCleanmgr = LigneOption $pN $gN.Y 0xEA99 "Nettoyage de disque Windows" "Ouvre l'outil Windows pour vider la corbeille, les anciennes mises à jour, etc."
-foreach ($el in $oCleanmgr.Elements) { $el.Add_Click({ Start-Process cleanmgr }) }
-# v5.17 : le bouton « Nettoyer » est sur la carte pleine largeur de l'option (visible sans défiler sur un petit écran)
 
 # ===================== PERFORMANCE > SESSION DE JEU (v5.7) =====================
 # Ferme des applis d'arrière-plan pendant qu'on joue, puis les relance. Rien n'est désinstallé, aucun
@@ -2296,7 +2627,7 @@ $sessionUi = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $planHaut = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
 function Plan-Actif { $o = "$(& powercfg.exe /getactivescheme 2>$null)"; if ($o -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') { return $matches[1].ToLower() }; return $null }
 function Session-Active { Test-Path -LiteralPath $fichierSession }
-function Lire-Session { try { Get-Content -LiteralPath $fichierSession -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } }
+function Lire-Session { try { Get-Content -LiteralPath $fichierSession -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { $null } }
 function Procs-Candidat($cd) { @(Get-Process -Name $cd.Proc -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $_.SessionId -eq $sessionUi }) }
 
 $pSe = NouvellePage "session" "Session de jeu" "Ferme les applis inutiles pendant que tu joues, puis les relance. Rien n'est désinstallé ni modifié dans Windows." -Defile
@@ -2307,8 +2638,8 @@ $lSeD = Lbl $cSe "Coche les applis à fermer, puis Démarrer. À la fin, tout es
 $bSe = Bouton $cSe "Démarrer la session" 690 24 214 44 -Principal; $bSe.Icon = "play"
 $pSe.Controls.Add($cSe)
 $ySe = 104
-$swSePlan = Ligne $pSe $ySe "Plan Performances élevées pendant la session" $(if ($portable) { "Désactivé sur PC portable (autonomie)." } else { "Ton plan d'alimentation actuel est remis à la fin de la session." }) (-not $portable) $null "session-plan" -Hors
-if ($portable) { $swSePlan.Checked = $false; $swSePlan.Enabled = $false }
+$swSePlan = Ligne $pSe $ySe "Plan Performances élevées pendant la session" $(if (-not $energieConnue) { "État de la batterie inconnu : le plan reste inchangé." } elseif ($portable) { "Désactivé sur PC portable (autonomie)." } else { "Ton plan d'alimentation actuel est remis à la fin de la session." }) ($energieConnue -and -not $portable) $null "session-plan" -Hors
+if (-not $energieConnue -or $portable) { $swSePlan.Checked = $false; $swSePlan.Enabled = $false }
 $ySe += 70
 Section $pSe $ySe "APPLIS À FERMER (RELANCÉES À LA FIN)"; $ySe += 32
 $choixSe = "$($prefs.SessionApps)"
@@ -2345,7 +2676,7 @@ function Maj-Session {
     foreach ($el in $sw.Parent.Controls) { if ($el -is [Windows.Forms.Label] -and $el.Top -gt (S 28)) { $el.Text = (T $cd.Desc) + "  ·  " + $(if ($ouv) { T "ouverte" } else { T "pas lancée" }) } }
     $sw.Enabled = -not $actif
   }
-  $swSePlan.Enabled = (-not $actif) -and -not $portable
+  $swSePlan.Enabled = (-not $actif) -and $energieConnue -and -not $portable
 }
 function Demarrer-Session {
   if ($script:enCours) { [void](Boite (T "Attends la fin de l'opération en cours.")); return }
@@ -2369,18 +2700,30 @@ function Demarrer-Session {
     }
   }
   $ancienPlan = $null
-  if ($swSePlan.Checked -and -not $portable) {
+  if ($swSePlan.Checked -and $energieConnue -and -not $portable) {
     $actuel = Plan-Actif
     if ($actuel -and $actuel -ne $planHaut -and "$(& powercfg.exe /list 2>$null)" -match $planHaut) { $ancienPlan = $actuel }
   }
   if (-not $procs.Count -and -not $ancienPlan) { [void](Boite (T "Aucune des applis cochées n'est ouverte et le plan d'alimentation est déjà le bon : rien à faire.")); Maj-Session; return }
   # l'état est écrit AVANT de toucher à quoi que ce soit (reprise possible même après un plantage)
+  $tempSession = "$fichierSession.$([guid]::NewGuid().ToString('N')).tmp"
   try {
-    $dosS = Split-Path $fichierSession; if (-not (Test-Path -LiteralPath $dosS)) { [void](New-Item -ItemType Directory -Path $dosS -Force) }
+    [void][IO.Directory]::CreateDirectory((Split-Path $fichierSession))
     $etat = [ordered]@{ Debut = (Get-Date -Format s); Plan = $ancienPlan; Relancer = @($relancer); Apps = @($noms) }
-    [IO.File]::WriteAllText($fichierSession, ($etat | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($tempSession, ($etat | ConvertTo-Json -ErrorAction Stop), (New-Object Text.UTF8Encoding $false))
+    [IO.File]::Move($tempSession, $fichierSession)
   } catch { [void](Boite ((T "Session de jeu impossible") + " : $($_.Exception.Message)") "OK" "Error"); return }
-  if ($ancienPlan) { & powercfg.exe /setactive $planHaut 2>$null | Out-Null }
+  finally { if ([IO.File]::Exists($tempSession)) { Remove-Item -LiteralPath $tempSession -Force -ErrorAction SilentlyContinue } }
+  if ($ancienPlan) {
+    & powercfg.exe /setactive $planHaut 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Log "Session de jeu : activation du plan impossible (code $LASTEXITCODE)."
+      try { Remove-Item -LiteralPath $fichierSession -Force -ErrorAction Stop } catch { Log $_.Exception.Message }
+      [void](Boite (T "Impossible d'activer le plan d'alimentation de la session.") "OK" "Error")
+      Maj-Session
+      return
+    }
+  }
   $ids = @($procs | ForEach-Object { $_.Id })
   Log ((T "Session de jeu démarrée") + " : " + $(if ($noms.Count) { $noms -join ", " } else { T "aucune appli fermée" }) + $(if ($ancienPlan) { " · " + (T "plan Performances élevées") } else { "" }))
   # fermeture propre (fenêtre) puis forcée après 1,5 s, en arrière-plan
@@ -2465,9 +2808,24 @@ function Lancer-NonEleve($chemin, $arguments) {
   try { [void][Diagnostics.Process]::Start((Join-Path $env:WINDIR "explorer.exe"), "`"$chemin`""); return $true } catch { return $false }
 }
 function Terminer-Session {
+  if (@($script:fonds | Where-Object { $_.Nom -eq "session-jeu" }).Count) {
+    [void](Boite (T "Attends la fin de l'opération en cours."))
+    return
+  }
   $e = Lire-Session
-  if ($e -and "$($e.Plan)" -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { & powercfg.exe /setactive "$($e.Plan)" 2>$null | Out-Null }
-  $n = 0; $vus = @()
+  if (-not $e -or -not $e.Debut -or ($e.Plan -and "$($e.Plan)" -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) {
+    [void](Boite ((T "État de la session illisible.") + "`n$fichierSession") "OK" "Error")
+    return
+  }
+  if ($e.Plan) {
+    & powercfg.exe /setactive "$($e.Plan)" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Log "Session de jeu : restauration du plan impossible (code $LASTEXITCODE)."
+      [void](Boite (T "Impossible de rétablir le plan d'alimentation. La session est conservée pour réessayer.") "OK" "Error")
+      return
+    }
+  }
+  $n = 0; $vus = @(); $echecsRelance = @()
   foreach ($r in @($e.Relancer)) {
     # ancien format (v5.7 à v5.13) : juste le chemin
     $ch = if ($r -is [string]) { $r } else { "$($r.Chemin)" }; $arg = if ($r -is [string]) { "" } else { "$($r.Args)" }
@@ -2475,8 +2833,17 @@ function Terminer-Session {
     $vus += $ch.ToLower()
     if (@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension("$ch")) -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sessionUi }).Count) { continue }
     if (Lancer-NonEleve $ch $arg) { $n++ }
+    else { $echecsRelance += [IO.Path]::GetFileName($ch) }
   }
-  Remove-Item -LiteralPath $fichierSession -Force -ErrorAction SilentlyContinue
+  if ($echecsRelance.Count) {
+    $detail = $echecsRelance -join ", "
+    Log ((T "La session est conservée pour réessayer les relances.") + " " + $detail)
+    [void](Boite ((T "La session est conservée pour réessayer les relances.") + "`n" + $detail) "OK" "Warning")
+    Maj-Session
+    return
+  }
+  try { Remove-Item -LiteralPath $fichierSession -Force -ErrorAction Stop }
+  catch { [void](Boite ((T "Session de jeu impossible") + " : $($_.Exception.Message)") "OK" "Error"); return }
   Log ((T "Session de jeu terminée : {0} appli(s) relancée(s)") -f $n + $(if ($e.Plan) { ", " + (T "plan d'alimentation remis") } else { "" }) + ".")
   Maj-Session
 }
@@ -2484,7 +2851,7 @@ $bSe.Add_Click({ Demarrer-Session })
 
 # Profils en un clic (Tableau de bord) : règlent les interrupteurs, modifiables ensuite
 $profils = [ordered]@{
-  gaming    = @{ Nom = "Gaming max"; On = @("debloat","telemetrie","copilot","optim:PlanEquilibre","optim:ModeAlimPerf","optim:GpuJeux","optim:OptimLecteurs","optim:ModeJeu","optim:PlanifGPU","optim:PrioriteJeux","optim:Souris","optim:VBS","optim:TRIM","optim:NettoyageTemp","optim:Hibernation","optim:AssistantStockage","optim:JeuxFenetres","optim:VRR","optim:DelaiDemarrage","optim:EdgeArrierePlan","optim:Transparence","optim:OptimDistribution") }
+  gaming    = @{ Nom = "Gaming max"; On = @("debloat","telemetrie","copilot","optim:PlanEquilibre","optim:ModeAlimPerf","optim:GpuJeux","optim:OptimLecteurs","optim:ModeJeu","optim:PlanifGPU","optim:PrioriteJeux","optim:Souris","optim:TRIM","optim:NettoyageTemp","optim:Hibernation","optim:AssistantStockage","optim:JeuxFenetres","optim:VRR","optim:DelaiDemarrage","optim:EdgeArrierePlan","optim:Transparence","optim:OptimDistribution") }
   equilibre = @{ Nom = "Équilibré"; On = @("debloat","telemetrie","optim:ModeJeu","optim:PlanifGPU","optim:PrioriteJeux","optim:Souris","optim:TRIM","optim:NettoyageTemp","optim:AssistantStockage","optim:OptimDistribution","optim:JeuxFenetres","optim:VRR","optim:DelaiDemarrage","optim:EdgeArrierePlan","optim:PlanEquilibre","optim:OptimLecteurs") }
   portable  = @{ Nom = "PC portable"; On = @("debloat","telemetrie","optim:ModeJeu","optim:PlanifGPU","optim:TRIM","optim:NettoyageTemp","optim:AssistantStockage","optim:Transparence","optim:OptimDistribution","optim:JeuxFenetres","optim:EdgeArrierePlan","optim:PlanEquilibre","optim:GpuJeux","optim:OptimLecteurs") }
 }
@@ -2629,11 +2996,16 @@ function Lire-Demarrage {
 }
 function Basculer-Demarrage($el, [bool]$actif) {
   $id = "$($el.App)|$($el.Nom)"
-  [void](Retenir-Registre @($id))   # original gardé pour « Tout annuler »
+  try { [void](Retenir-Registre @($id)) }   # original gardé pour « Tout annuler »
+  catch {
+    Signaler-EchecSauvegarde "Démarrage « $($el.Nom) »" $_.Exception.Message
+    return $false
+  }
   $b = New-Object byte[] 12
   if ($actif) { $b[0] = 2 } else { $b[0] = 3; [BitConverter]::GetBytes([DateTime]::Now.ToFileTime()).CopyTo($b, 4) }
   Ecrire-ValeurReg $id ([pscustomobject]@{ Existe = $true; Type = "Binary"; Valeur = [Convert]::ToBase64String($b) })
   Log "Démarrage : « $($el.Nom) » $(if ($actif) { 'activé' } else { 'désactivé' })."
+  return $true
 }
 # Code exécuté en arrière-plan : liste des applis au démarrage + tâches planifiées tierces
 $codeDemarrage = @"
@@ -2688,7 +3060,13 @@ function Remplir-Demarrage2($r) {
     } else {
       $sw = Ligne $pg $y $el.Nom $desc $el.Actif $null "demarrage" -Hors -Badge $bImp
       $sw.Tag.Element = $el
-      $sw.Add_CheckedChanged({ Basculer-Demarrage $this.Tag.Element $this.Checked })
+      $sw.Add_CheckedChanged({
+        if ($script:silencieux) { return }
+        if (-not (Basculer-Demarrage $this.Tag.Element $this.Checked)) {
+          $script:silencieux = $true
+          try { $this.Checked = -not $this.Checked } finally { $script:silencieux = $false }
+        }
+      })
     }
     $y += 84
   }
@@ -2731,8 +3109,10 @@ $codeEspace = {
   Ajout "perso" "Vidéos" ([Environment]::GetFolderPath("MyVideos")) 6000
   Ajout "perso" "Images" ([Environment]::GetFolderPath("MyPictures")) 6000
   Ajout "perso" "Musique" ([Environment]::GetFolderPath("MyMusic")) 4000
-  Ajout "temp" "Fichiers temporaires (utilisateur)" $env:TEMP 6000
-  Ajout "temp" "Fichiers temporaires (Windows)" (Join-Path $env:WINDIR "Temp") 6000
+  $localTemp = [Environment]::GetFolderPath('LocalApplicationData')
+  $winTemp = [Environment]::GetFolderPath('Windows')
+  if ($localTemp) { Ajout "temp" "Fichiers temporaires (utilisateur)" (Join-Path $localTemp 'Temp') 6000 }
+  if ($winTemp) { Ajout "temp" "Fichiers temporaires (Windows)" (Join-Path $winTemp 'Temp') 6000 }
   Ajout "temp" "Corbeille" (Join-Path $env:SystemDrive '$Recycle.Bin') 6000
   # Steam : bibliothèques lues dans libraryfolders.vdf, plus gros jeux de chaque bibliothèque
   $steam = $null; try { $steam = "$((Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction Stop).SteamPath)" -replace '/', '\' } catch {}
@@ -2842,7 +3222,7 @@ function Texte-DnsActuel {
   if (-not $l.Count) { return (T "Aucune carte réseau physique connectée.") }
   return ($l -join "`n")
 }
-$pR = NouvellePage "reseau" "Réseau" "Choisis ton DNS et vide le cache DNS."
+$pR = NouvellePage "reseau" "Réseau" "DNS, cache DNS et bande passante des mises à jour Windows." -Defile
 $cDns = New-Object LkCard; $cDns.Fill = $cCarte; $cDns.Radius = S 12; $cDns.Location = Pt 0 0; $cDns.Size = Sz 936 96
 [void](Lbl $cDns "DNS ACTUEL" 18 12 300 16 (Police 10.5 "Bold") $cAccentClair $cCarte)
 $lDns = Lbl $cDns "" 18 34 900 56 (Police 13 "Bold") $cBlanc $cCarte
@@ -2869,10 +3249,16 @@ $bDnsCache = New-Object LkButton; $bDnsCache.Text = (T "Vider le cache DNS"); $b
 $bDnsCache.Location = Pt 232 196; $bDnsCache.Size = Sz 220 42; $bDnsCache.Fill = $cCarte; $bDnsCache.HoverFill = $cCarteSurvol; $bDnsCache.ForeColor = $cBlanc
 $pR.Controls.Add($bDnsAppl); $pR.Controls.Add($bDnsCache)
 [void](Lbl $pR "Les DNS d'origine sont sauvegardés : « Tout annuler » (Système) les remet. IPv4 et IPv6, cartes réseau physiques connectées." 2 252 900 40 (Police 12) $cGris $cFond)
+$gR = Grille $pR; $gR.Y = 292
+Placer-Optims "reseau" $gR
 function Appliquer-Dns($k) {
   $cartes = @(Cartes-Actives)   # v5.15 : @() : avec UNE seule carte, .Count n'existe pas sur l'objet CIM (Windows PowerShell 5.1) -> « aucune carte »
   if (-not $cartes.Count) { [void](Boite (T "Aucune carte réseau physique connectée.")); return $false }
-  Retenir-Dns $cartes
+  try { Retenir-Dns $cartes }
+  catch {
+    Signaler-EchecSauvegarde "DNS" $_.Exception.Message
+    return $false
+  }
   $srv = $dnsChoix[$k].Srv; $ok = 0
   foreach ($a in $cartes) {
     try {
@@ -3292,11 +3678,15 @@ function Remplir-Diagnostic2($r) {
 }
 $pDiag = NouvellePage "diagnostic" "Diagnostic" "Vérifications du matériel et de Windows, avec quoi faire. Lecture seule : rien n'est modifié." -Defile -Construire { Construire-Diagnostic }
 
+# ===================== SYSTÈME > EXPLORATEUR =====================
+$pExplorateur = NouvellePage "explorateur" "Explorateur" "Choisis les listes affichées à l’accueil de l’Explorateur." -Defile
+Placer-Optims "explorateur" (Grille $pExplorateur)
+
 # ===================== SYSTÈME > RÉPARATION ET SÉCURITÉ =====================
 $pSys = NouvellePage "sysoutils" "Système" "Stockage, réparation, sécurité et raccourcis Windows." -Defile
 $gS = Grille $pSys
 Placer-Optims "sysoutils" $gS
-G-Section $gS "SÉCURITÉ"
+G-Section $gS "RESTAURATION"
 $yS = $gS.Y
 # « Tout annuler » : remet les réglages d'origine sauvegardés avant chaque application
 $oAnnuler = LigneOption $pSys $yS 0xE7A7 "Tout annuler" "Remet les réglages d'origine (registre, services, alimentation, DNS, démarrage)." $cOrange
@@ -3381,6 +3771,7 @@ function Remplir-Reparer($r) {
 function Remplir-Reparer2($r) {
   # les anciens interrupteurs de cette page sont retirés (la page est reconstruite à chaque lecture)
   foreach ($sw in @($toggles)) { if ("$($sw.Tag.Cle)" -like "repar:*" -or "$($sw.Tag.Cle)" -like "tache:*") { $script:toggles.Remove($sw) } }
+  $script:index = $null
   $pg = $pRep; Vider $pg
   $bMaj = Bouton $pg "Actualiser" 760 0 160 34; $bMaj.Icon = "refresh"
   $bMaj.Add_Click({ if ($script:enCours) { return }; $script:reparRes = $null; [void](Chargement $pRep (T "Recherche des réglages laissés par d'autres optimiseurs...")); Lancer-Reparer })
@@ -3498,7 +3889,7 @@ $bDossier.Add_Click({ Ouvrir-Dossier (Join-Path $env:ProgramData "Lukzyr") })
 
 # ===================== MATÉRIEL > BIOS =====================
 $nomCarte = if ($profilBios) { $profilBios.Nom } else { "ce PC" }
-$pB = NouvellePage "bios" "Guide BIOS" ((T "Personnalisé pour {0}.") -f $nomCarte)
+$pB = NouvellePage "bios" "Guide BIOS" ((T "Personnalisé pour {0}.") -f $nomCarte) -Construire { Remplir-Bios }
 function BoutonBios($txt, $x, $w, $principal) {
   $b = New-Object LkButton; $b.Text = (T $txt); $b.Font = Police 13 "Bold"; $b.Radius = S 10
   $b.Location = Pt $x 0; $b.Size = Sz $w 40
@@ -3525,20 +3916,29 @@ $rtb.Add_LinkClicked({ param($s, $e) try { Start-Process $e.LinkText } catch {} 
 # Mise en forme : "=== X ===" titre violet, "/!\" avertissement orange, 1re ligne en grand
 $fTitre = Police 15 "Bold"; $fTexte = Police 13; $fGrand = Police 17 "Bold"; $fInfo = Police 13 "Regular" "Consolas"
 function Remplir-Bios {
-$rtb.Clear()
-$premiere = $true
-foreach ($ligne in ($texteBios -split "`r?`n")) {
-  $rtb.SelectionStart = $rtb.TextLength; $rtb.SelectionLength = 0
-  if ($premiere) { $rtb.SelectionFont = $fGrand; $rtb.SelectionColor = $cBlanc; $premiere = $false }
-  elseif ($ligne -match '^=== (.+) ===$') { $ligne = "`n" + $matches[1]; $rtb.SelectionFont = $fTitre; $rtb.SelectionColor = $cAccentClair }
-  elseif ($ligne -match '^/!\\ ') { $ligne = ([string][char]0x26A0) + " " + $ligne.Substring(4); $rtb.SelectionFont = $fTexte; $rtb.SelectionColor = $cOrange }
-  elseif ($ligne -match '^[^ /=][^:]{8,18}: ') { $rtb.SelectionFont = $fInfo; $rtb.SelectionColor = $cBlanc }
-  else { $rtb.SelectionFont = $fTexte; $rtb.SelectionColor = $cTexte2 }
-  $rtb.AppendText($ligne + "`n")
+  if (-not $script:texteBios) {
+    try { $script:texteBios = Get-GuideBios $matBios }
+    catch { $script:texteBios = "Le guide personnalisé n'a pas pu être généré ($($_.Exception.Message)).`r`nUtilise le guide générique : guides\Guide-BIOS.txt" }
+  }
+  $texte = [Text.StringBuilder]::new()
+  $styles = [Collections.Generic.List[object]]::new()
+  foreach ($ligne in ($script:texteBios -split "`r?`n")) {
+    $policeLigne = $null
+    if ($texte.Length -eq 0) { $policeLigne = $fGrand; $couleur = $cBlanc }
+    elseif ($ligne -match '^=== (.+) ===$') { $ligne = "`n" + $matches[1]; $policeLigne = $fTitre; $couleur = $cAccentClair }
+    elseif ($ligne -match '^/!\\ ') { $ligne = ([string][char]0x26A0) + " " + $ligne.Substring(4); $policeLigne = $fTexte; $couleur = $cOrange }
+    elseif ($ligne -match '^[^ /=][^:]{8,18}: ') { $policeLigne = $fInfo; $couleur = $cBlanc }
+    if ($policeLigne) { $styles.Add(@{ Debut = $texte.Length; Longueur = $ligne.Length; Police = $policeLigne; Couleur = $couleur }) }
+    [void]$texte.Append($ligne).Append("`n")
+  }
+  $rtb.Text = $texte.ToString()
+  $rtb.SelectAll(); $rtb.SelectionFont = $fTexte; $rtb.SelectionColor = $cTexte2
+  foreach ($style in $styles) {
+    $rtb.Select($style.Debut, $style.Longueur)
+    $rtb.SelectionFont = $style.Police; $rtb.SelectionColor = $style.Couleur
+  }
+  $rtb.Select(0, 0); $rtb.ScrollToCaret()
 }
-$rtb.SelectionStart = 0; $rtb.ScrollToCaret()
-}
-Remplir-Bios
 $bExport.Add_Click({
   try { $c = Export-GuideBios $matBios -Ouvrir; Log "Guide BIOS exporté : $c" }
   catch { [void](Boite ((T "Export impossible") + " : $($_.Exception.Message)") "OK" "Error") }
@@ -3598,17 +3998,35 @@ Etape-Chargement 88 95 "Tableau de bord..."
 $pAccueil = New-Object LkPanel; $pAccueil.Location = Pt 0 0; $pAccueil.Size = Sz 1000 604; $pAccueil.BackColor = $cFond; $pAccueil.Visible = $false
 $main.Controls.Add($pAccueil)
 $pages["accueil"] = @{ Panel = $pAccueil; Titre = "Tableau de bord"; Sous = ""; Construire = $null; Construite = $true }
+$script:pageParPanneau[$pAccueil] = "accueil"
 $transp = [Drawing.Color]::Transparent
 # --- v5.8 (interface « barre latérale ») : salutation + état du PC, boutons Rapport / Optimiser ---
 $hr = (Get-Date).Hour
 $prenom = "$env:USERNAME".Trim(); if ($prenom.Length -gt 1) { $prenom = $prenom.Substring(0, 1).ToUpper() + $prenom.Substring(1) }
 $lSalut = Lbl $pAccueil (((T $(if ($hr -ge 5 -and $hr -lt 18) { "Bonjour" } else { "Bonsoir" })) + " $prenom").Trim()) 26 16 540 20 (Police 12.5 "Bold") $cGris $cFond
-$lEtat1 = Lbl $pAccueil "" 24 36 420 42 (Police 25 "Bold") $cBlanc $cFond; $lEtat1.AutoEllipsis = $false
-$lEtat2 = Lbl $pAccueil "" 300 36 300 42 (Police 25 "Bold") $cVif $cFond; $lEtat2.AutoEllipsis = $false
-$bRapH = Bouton $pAccueil "Rapport système" 604 30 176 40; $bRapH.Icon = "file-text"
+# Un seul flux de texte : la couleur ne doit pas créer un intervalle entre les mots.
+$lEtat = New-Object Windows.Forms.RichTextBox
+$lEtat.Location = Pt 24 38; $lEtat.Size = Sz 500 43; $lEtat.Font = Police 25 "Bold"
+$lEtat.BorderStyle = "None"; $lEtat.BackColor = $cFond; $lEtat.ForeColor = $cBlanc
+$lEtat.ReadOnly = $true; $lEtat.Multiline = $false; $lEtat.ScrollBars = "None"
+$lEtat.TabStop = $false; $lEtat.DetectUrls = $false; $lEtat.Cursor = "Default"
+$lEtat.AccessibleRole = "StaticText"; $pAccueil.Controls.Add($lEtat)
+
+function Maj-TitreAccueil($debut, $suite) {
+  $prefixe = (T $debut).TrimEnd() + " "
+  $accent = (T $suite).TrimStart()
+  $titre = $prefixe + $accent
+  if ($lEtat.Text -ceq $titre -and $lEtat.Tag -eq $script:cVif.ToArgb()) { return }
+  $lEtat.Text = $titre
+  $lEtat.Select(0, $prefixe.Length); $lEtat.SelectionColor = $script:cBlanc
+  $lEtat.Select($prefixe.Length, $accent.Length); $lEtat.SelectionColor = $script:cVif
+  $lEtat.Select(0, 0)
+  $lEtat.AccessibleName = $titre; $lEtat.Tag = $script:cVif.ToArgb()
+}
+$bRapH = Bouton $pAccueil "Rapport système" 536 30 176 40; $bRapH.Icon = "file-text"
 $bRapH.Add_Click({ Exporter-Rapport }); $tip.SetToolTip($bRapH, (T "Matériel, pilotes, Windows et réglages appliqués dans un fichier HTML + texte sur le Bureau. Rien n'est envoyé."))
-$bOpti = Bouton $pAccueil "Optimiser maintenant" 788 30 188 40 -Principal; $bOpti.Icon = "zap"
-$bOpti.Add_Click({ Optimiser }); $tip.SetToolTip($bOpti, (T "Point de restauration + sauvegarde de tes réglages, puis application du profil choisi."))
+$bOpti = Bouton $pAccueil "Voir les réglages recommandés" 720 30 256 40 -Principal; $bOpti.Icon = "zap"
+$bOpti.Add_Click({ Optimiser }); $tip.SetToolTip($bOpti, (T "Consulte les changements avant de décider de les appliquer."))
 # --- Carte « Score d'optimisation » (anneau) + 4 lignes d'état ---
 $hero = New-Object LkHero; $hero.Location = Pt 24 92; $hero.Size = Sz 560 204; $hero.Radius = S 16
 $hero.BackColor = $cFond; $hero.Fill = $cCarte; $hero.Border = $cBord
@@ -3625,7 +4043,7 @@ $hero.Controls.Add($orb)
 # --- Carte « Profils en 1 clic » ---
 $cProf = New-Object LkCard; $cProf.Fill = $cCarte; $cProf.Radius = S 16; $cProf.Location = Pt 600 92; $cProf.Size = Sz 376 204
 $pAccueil.Controls.Add($cProf)
-Section $cProf 6 "PROFILS EN 1 CLIC"; $script:derniereSection.Left = S 18; $script:derniereSection.Width = S 340; $script:derniereSection.BackColor = $cCarte
+Section $cProf 6 "PROFILS"; $script:derniereSection.Left = S 18; $script:derniereSection.Width = S 340; $script:derniereSection.BackColor = $cCarte
 $pillules = [ordered]@{}; $yp = 44
 $iconesProfils = @{ gaming = "gamepad"; equilibre = "gauge"; portable = "power" }
 foreach ($k in $profils.Keys) {
@@ -3644,14 +4062,14 @@ foreach ($k in $profils.Keys) {
 Section $pAccueil 304 "EN DIRECT"; $script:derniereSection.Left = S 26; $script:derniereSection.Width = S 948
 function Stat($i, $cle, $valeur, $icone, [switch]$Barre) {
   $c = New-Object LkCard; $c.Fill = $cCarte; $c.Radius = S 14
-  $c.Location = Pt (24 + $i * 240) 334; $c.Size = Sz 232 132
+  $c.Location = Pt (24 + $i * 240) 329; $c.Size = Sz 232 112
   [void](Icone $c $icone 14 14 34 34 18 $cAccentClair $cCarte -Puce $cAccent)
   [void](Lbl $c $cle 56 14 164 18 (Police 11 "Bold") $cGris $cCarte)
   $v = Lbl $c $valeur 56 32 166 18 (Police 11) $cGris2 $cCarte
   $p = Lbl $c "" 14 54 204 40 (Police 27 "Bold") $cBlanc $cCarte; $p.TextAlign = "MiddleLeft"
   $b = $null; $sp = $null
-  if ($Barre) { $b = New-Object LkBar; $b.Location = Pt 16 108; $b.Size = Sz 200 6; $b.Fill = $cAccent; $b.Fill2 = $cCyan; $b.Track = $cPiste; $c.Controls.Add($b) }
-  else { $sp = New-Object LkSpark; $sp.Location = Pt 10 94; $sp.Size = Sz 212 32; $c.Controls.Add($sp) }
+  if ($Barre) { $b = New-Object LkBar; $b.Location = Pt 16 98; $b.Size = Sz 200 6; $b.Fill = $cAccent; $b.Fill2 = $cCyan; $b.Track = $cPiste; $c.Controls.Add($b) }
+  else { $sp = New-Object LkSpark; $sp.Location = Pt 10 90; $sp.Size = Sz 212 18; $c.Controls.Add($sp) }
   $pAccueil.Controls.Add($c)
   return @{ Carte = $c; Pct = $p; Val = $v; Barre = $b; Spark = $sp }
 }
@@ -3663,7 +4081,15 @@ foreach ($s in $stCpu, $stGpu, $stRam, $stC) { $tip.SetToolTip($s.Carte, (T "Mes
 $script:statsVues = $false
 $script:tempsLhm = @{ Cpu = $null; Gpu = $null; Lu = [datetime]::MinValue; EnCours = $false }
 function Pct($lbl, $v, $sfx = " %") { if ($script:statsVues) { $lbl.Text = "$v$sfx" } else { [LkAnim]::CountTo($lbl, [int]$v, $sfx, 700) } }
-function Maj-Moniteur { [LkMonitor]::Wanted = ($script:pageActive -eq "accueil" -and $f.WindowState -ne "Minimized"); if ([LkMonitor]::Wanted) { [LkMonitor]::Start() } }
+function Maj-Moniteur {
+  $actif = $f.Visible -and ($script:pageActive -eq "accueil") -and ($f.WindowState -ne "Minimized")
+  if ($actif -eq $tStats.Enabled) { return }
+  [LkMonitor]::Wanted = $actif
+  if ($actif) {
+    [LkMonitor]::Start(); $tStats.Start()
+    if (-not $script:statsVues) { MajStats }
+  } else { $tStats.Stop() }
+}
 # Températures LibreHardwareMonitor (s'il est ouvert) : lecture en arrière-plan toutes les 10 s au plus
 $codeTempsLhm = {
   $r = @{ Cpu = $null; Gpu = $null }
@@ -3697,9 +4123,10 @@ function MajStats {
   if ($script:tempsLhm.Gpu) { $txtG += " · $($script:tempsLhm.Gpu) °C" }
   $stGpu.Val.Text = $txtG
   try {
-    $dC = New-Object IO.DriveInfo($env:SystemDrive)
-    $libre = [math]::Round($dC.AvailableFreeSpace / 1GB); $pc = [int](100 - 100 * $dC.AvailableFreeSpace / $dC.TotalSize)
-    $stC.Val.Text = "$libre " + (T "Go libres sur") + " $([math]::Round($dC.TotalSize / 1GB)) $uGo"
+    $dC = [IO.DriveInfo]::new($env:SystemDrive)
+    $libreOctets = $dC.AvailableFreeSpace; $totalOctets = $dC.TotalSize
+    $libre = [math]::Round($libreOctets / 1GB); $pc = [int](100 - 100 * $libreOctets / $totalOctets)
+    $stC.Val.Text = "$libre " + (T "Go libres sur") + " $([math]::Round($totalOctets / 1GB)) $uGo"
     $stC.Barre.Value = $pc; Pct $stC.Pct $pc
     if (-not $script:statsVues) { $tip.SetToolTip($stC.Pct, (T "Espace utilisé sur le disque système")) }   # v5.15 : une fois (avant : toutes les 1,5 s)
   } catch {}
@@ -3707,14 +4134,13 @@ function MajStats {
 }
 [void][LkNative]::CpuLoad()
 $tStats = New-Object Windows.Forms.Timer; $tStats.Interval = 1500
-# jauges mises à jour seulement quand le tableau de bord est visible et la fenêtre pas réduite
-# v5.15 : pas pendant une animation (glissement de page, survol...) : la mise à jour attend la fin, l'image ne saute pas
-$tStats.Add_Tick({ if ([LkAnim]::NbJobs -gt 0) { return }; if ($f.WindowState -ne "Minimized" -and $script:pageActive -eq "accueil") { MajStats } }); $tStats.Start()
+# Maj-Moniteur ne laisse tourner le minuteur que sur le tableau de bord visible.
+$tStats.Add_Tick({ MajStats })
 
 # --- Bandeau d'alertes (données réelles) ---
 function Alerte($i) {
   # v5.8 : 4 lignes d'état à droite de l'anneau de score
-  $a = New-Object LkTint; $a.Radius = S 8; $a.Location = Pt 172 (42 + $i * 33) ; $a.Size = Sz 368 29; $a.BackColor = $cCarte
+  $a = New-Object LkTint; $a.Radius = S 8; $a.Location = Pt 172 (42 + $i * 33) ; $a.Size = Sz 368 29; $a.BackColor = $transp
   $ic = Icone $a "" 4 0 22 29 15 $cVert $transp
   $tx = Lbl $a "" 30 0 250 29 (Police 12) $cTexte2 $transp; $tx.TextAlign = "MiddleLeft"
   $ln = Lbl $a "" 262 0 100 29 (Police 11.5 "Bold") $cVert $transp; $ln.TextAlign = "MiddleRight"; $ln.Cursor = "Hand"
@@ -3848,8 +4274,8 @@ function Maj-Score {
   $r = Calculer-Score; $script:scoreDetail = $r.Detail; $script:score = $r.Score
   if (-not $script:enCours) { $orb.Text = "$($r.Score)"; $orb.Sub = "/ 100"; $orb.SetScore($r.Score / 100.0) }
   $e = if ($r.Score -ge 80) { @("Ton PC est en ", "bonne forme") } elseif ($r.Score -ge 55) { @("Ton PC est ", "presque optimisé") } else { @("Ton PC peut ", "aller plus vite") }
-  $lEtat1.Text = (T $e[0]); $lEtat2.Text = (T $e[1])
-  $lEtat1.Width = (Largeur $lEtat1.Text $lEtat1.Font) + 2; $lEtat2.Left = $lEtat1.Right - (S 6); $lEtat2.Width = (Largeur $lEtat2.Text $lEtat2.Font) + 4
+  $script:fragmentsTitreAccueil = $e
+  Maj-TitreAccueil $e[0] $e[1]
   $coul = if ($r.Ok -eq $r.Total) { $cVert } elseif ($r.Ok -ge [math]::Ceiling($r.Total / 2)) { $cAccentClair } else { $cOrange }
   Regler-Alerte $alScore $(if ($r.Ok -eq $r.Total) { 0xE73E } else { 0xE945 }) $coul ((T "{0}/{1} réglages recommandés en place") -f $r.Ok, $r.Total) (T "Détails") { Afficher-DetailScore }
   $tip.SetToolTip($orb, (T "Score calculé seulement avec ce qui est lu sur ce PC. Clique sur « Détails » pour voir chaque point."))
@@ -3862,7 +4288,7 @@ function Afficher-DetailScore {
 
 function Maj-Tuiles { }   # v5.8 : tuiles supprimées (remplacées par la barre latérale)
 # v5.7 : accès rapide aux nouveautés
-Section $pAccueil 474 "ACCÈS RAPIDE"; $script:derniereSection.Left = S 26; $script:derniereSection.Width = S 948
+Section $pAccueil 446 "ACCÈS RAPIDE"; $script:derniereSection.Left = S 26; $script:derniereSection.Width = S 948
 $rapides = @{}
 $defRapides = @(
   @("session", "gamepad", "Session de jeu", "Ferme les applis en jeu"),
@@ -3873,11 +4299,11 @@ $defRapides = @(
 for ($i = 0; $i -lt $defRapides.Count; $i++) {
   $d = $defRapides[$i]
   $c = New-Object LkCard; $c.Fill = $cCarte; $c.HoverFill = $cCarteSurvol; $c.Radius = S 12
-  $c.Location = Pt (24 + $i * 240) 504; $c.Size = Sz 232 64; $c.Cursor = "Hand"; $c.Tag = $d[0]
+  $c.Location = Pt (24 + $i * 240) 475; $c.Size = Sz 232 64; $c.Cursor = "Hand"; $c.Tag = $d[0]
   $ic = Icone $c $d[1] 12 14 36 36 20 $cAccentClair $cCarte
   $tt = Lbl $c $d[2] 54 12 150 22 (Police 13.5 "Bold") $cBlanc $cCarte
   $ts = Lbl $c $d[3] 54 34 152 18 (Police 11) $cGris $cCarte
-  $ta = Icone $c "chevron" 204 0 22 64 15 $cGris2 $cCarte
+  $ta = Icone $c "chevron" 204 17 22 30 15 $cGris2 $cCarte
   foreach ($el in $c, $ic, $tt, $ts, $ta) {
     $el.Cursor = "Hand"; $el.Tag = $d[0]
     $el.Add_Click({ switch ($this.Tag) { "session" { Afficher "session" } "espace" { Afficher "espace" } "demarrage" { Afficher "demarrage" } "nettoyage" { Afficher-Groupe "nettoyage" } } })
@@ -3888,22 +4314,24 @@ for ($i = 0; $i -lt $defRapides.Count; $i++) {
 
 
 # ===================== BARRE DU BAS (pages de section) =====================
-$barreBas = New-Object LkPanel; $barreBas.Location = Pt 0 548; $barreBas.Size = Sz 1000 56; $barreBas.BackColor = $cFond
+$barreBas = New-Object LkPanel; $barreBas.Location = Pt 0 548; $barreBas.Size = Sz 1000 56; $barreBas.BackColor = $cTitre
 $main.Controls.Add($barreBas)
 $trait = New-Object Windows.Forms.Panel; $trait.Location = Pt 32 0; $trait.Size = Sz 936 1; $trait.BackColor = $cPiste
 $barreBas.Controls.Add($trait)
 $compteur = New-Object Windows.Forms.Label
-$compteur.Location = Pt 32 14; $compteur.Size = Sz 540 22; $compteur.BackColor = $cFond; $compteur.ForeColor = $cGris; $compteur.Font = Police 13; $compteur.AutoEllipsis = $true
+$compteur.Location = Pt 32 13; $compteur.Size = Sz 540 24; $compteur.BackColor = $cTitre; $compteur.ForeColor = $cTexte2; $compteur.Font = Police 13; $compteur.AutoEllipsis = $true
+$compteur.TextAlign = "MiddleLeft"
 $barreBas.Controls.Add($compteur)
 $fondProg = New-Object LkBar; $fondProg.Location = Pt 32 40; $fondProg.Size = Sz 520 4; $fondProg.Track = $cPiste2; $fondProg.Fill = $cAccent; $fondProg.Fill2 = Hex "#2f9bff"; $fondProg.Visible = $false
 $barreBas.Controls.Add($fondProg)
 $bAnnulerBas = New-Object LkButton; $bAnnulerBas.Text = (T "Tout annuler"); $bAnnulerBas.Icon = "undo"; $bAnnulerBas.Font = Police 12.5 "Bold"; $bAnnulerBas.Radius = S 10
-$bAnnulerBas.Location = Pt 600 8; $bAnnulerBas.Size = Sz 164 42; $bAnnulerBas.Fill = $cCarte; $bAnnulerBas.HoverFill = $cCarteSurvol; $bAnnulerBas.ForeColor = $cBlanc
+$bAnnulerBas.Location = Pt 600 7; $bAnnulerBas.Size = Sz 164 42; $bAnnulerBas.Fill = $cCarte; $bAnnulerBas.HoverFill = $cCarteSurvol; $bAnnulerBas.ForeColor = $cBlanc; $bAnnulerBas.Border = $cBord
 $bAnnulerBas.Add_Click({ Tout-Annuler })
 $barreBas.Controls.Add($bAnnulerBas)
-$bAppliquer = New-Object LkButton; $bAppliquer.Text = (T "APPLIQUER"); $bAppliquer.Font = Police 15 "Bold"; $bAppliquer.Radius = S 10
-$bAppliquer.Location = Pt 776 6; $bAppliquer.Size = Sz 192 46; $bAppliquer.Fill = $cAccent; $bAppliquer.Fill2 = $cAccent2; $bAppliquer.HoverFill = Hex "#7a40ee"
+$bAppliquer = New-Object LkButton; $bAppliquer.Text = (T "APPLIQUER"); $bAppliquer.Icon = "check"; $bAppliquer.Font = Police 14 "Bold"; $bAppliquer.Radius = S 10
+$bAppliquer.Location = Pt 776 7; $bAppliquer.Size = Sz 192 42; $bAppliquer.Fill = $cAccent; $bAppliquer.Fill2 = $cAccent2; $bAppliquer.HoverFill = Hex "#6436cf"
 $barreBas.Controls.Add($bAppliquer)
+$tip.SetToolTip($bAppliquer, (T "Affiche les réglages sélectionnés avant de les appliquer."))
 
 $script:enCours = $false
 # v5.7 : un clic sur un interrupteur ne recalcule plus tout sur-le-champ : le compteur est mis à jour 80 ms
@@ -3931,11 +4359,12 @@ function MajCompteur-Maintenant {
 # ===================== JOURNAL / FICHIER =====================
 $dossierJournal = Join-Path $env:ProgramData "Lukzyr"
 [void](New-Item -ItemType Directory -Force $dossierJournal)
-$fichierJournal = Join-Path $dossierJournal ("journal-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".txt")
+$fichierJournal = Join-Path $dossierJournal ("journal-" + (Get-Date -Format "yyyyMMdd-HHmmss") + "-$PID.txt")
 function Log($t) {
-  $ligne = "[" + (Get-Date -Format HH:mm:ss) + "]  $t"
-  $log.AppendText($ligne + "`r`n")
-  try { [IO.File]::AppendAllText($fichierJournal, $ligne + "`r`n", [Text.Encoding]::UTF8) } catch { try { [void](New-Item -ItemType Directory -Force $dossierJournal); [IO.File]::AppendAllText($fichierJournal, $ligne + "`r`n", [Text.Encoding]::UTF8) } catch {} }
+  $prefixe = "[" + (Get-Date -Format HH:mm:ss) + "]  "
+  $bloc = $prefixe + ($t -join ("`r`n" + $prefixe)) + "`r`n"
+  $log.AppendText($bloc)
+  try { [IO.File]::AppendAllText($fichierJournal, $bloc, [Text.Encoding]::UTF8) } catch { try { [void](New-Item -ItemType Directory -Force $dossierJournal); [IO.File]::AppendAllText($fichierJournal, $bloc, [Text.Encoding]::UTF8) } catch {} }
 }
 
 # ===================== MOTEUR D'EXÉCUTION =====================
@@ -3953,12 +4382,15 @@ function Chemin-Winget {
 }
 function EtapeScript($nom, $script, $argsTxt) { @{ Nom = $nom; Fichier = $ps; Args = "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $dir $script)`" $argsTxt" } }
 
-function Construire-Plan($Seulement = $null) {
+function Construire-Plan($Seulement = $null, [string]$ProfilParDefaut = "") {
   $plan = New-Object System.Collections.ArrayList
   $liste = New-Object System.Collections.ArrayList
   $winget = Chemin-Winget
-  # Réglages retenus : cochés (et, pour OPTIMISER, seulement ceux du profil)
-  $actifs = @($toggles | Where-Object { $_.Checked -and $_.Enabled -and (-not $Seulement -or $Seulement -contains $_.Tag.Cle) })
+  # Un profil par défaut peut être prévisualisé sans changer les interrupteurs.
+  $actifs = @($toggles | Where-Object {
+    $_.Enabled -and ($null -eq $Seulement -or $Seulement -contains $_.Tag.Cle) -and
+      $(if ($ProfilParDefaut) { $profils[$ProfilParDefaut].On -contains $_.Tag.Cle } else { $_.Checked })
+  })
   $on = @{}; foreach ($sw in $actifs) { $on[[string]$sw.Tag.Cle] = $true }
   foreach ($sw in $actifs) {
     if ($sw.Tag.Cle -ne "pilote") { continue }
@@ -3968,12 +4400,13 @@ function Construire-Plan($Seulement = $null) {
     } else { [void]$plan.Add(@{ Nom = "Pilote : $($pi.Nom) (page officielle)"; Url = $pi.Url }) }
     [void]$liste.Add("Pilote : $($pi.Nom)")
   }
-  if ($on["debloat"] -or $on["telemetrie"] -or $on["copilot"] -or $on["onedrive"]) {
+  if ($on["debloat"] -or $on["telemetrie"] -or $on["copilot"] -or $on["onedrive"] -or $on["logicielstiers"]) {
     $a = "-NonInteractif -SansPointRestauration"
     if ($on["debloat"])    { $a += " -Debloat";    [void]$liste.Add("Débloat Windows") }
     if ($on["telemetrie"]) { $a += " -Telemetrie"; [void]$liste.Add("Réduction de la télémétrie") }
     if ($on["copilot"])    { $a += " -Copilot";    [void]$liste.Add("Suppression de Copilot") }
     if ($on["onedrive"])   { $a += " -OneDrive";   [void]$liste.Add("Désinstallation de OneDrive") }
+    if ($on["logicielstiers"]) { $a += " -LogicielsTiers"; [void]$liste.Add("Désinstallation de McAfee, Norton et ExpressVPN") }
     [void]$plan.Add((EtapeScript "Nettoyage de Windows" "Debloat-PC.ps1" $a))
   }
   $apps = @($actifs | Where-Object { "$($_.Tag.Cle)" -like "app:*" } | ForEach-Object { $_.Tag.Cle.Substring(4) })
@@ -3987,36 +4420,40 @@ function Construire-Plan($Seulement = $null) {
   $opts = @($actifs | Where-Object { "$($_.Tag.Cle)" -like "optim:*" })
   if ($opts.Count) {
     $a = "-NonInteractif -SansPointRestauration " + (($opts | ForEach-Object { "-" + $_.Tag.Cle.Substring(6) }) -join " ")
-    foreach ($o in $opts) { [void]$liste.Add($o.Tag.Titre) }
+    foreach ($o in $opts) { [void]$liste.Add($(if ($o.Tag.ActionPlan) { $o.Tag.ActionPlan } else { $o.Tag.Titre })) }
     [void]$plan.Add((EtapeScript "Optimisation de Windows" "Optimisation-PC.ps1" $a))
   }
   # v5.14 : Système > Réparer (réglages d'autres optimiseurs, tâches planifiées d'autres éditeurs). Le script retient
   # lui-même chaque valeur d'origine avant de la changer (« Tout annuler »).
   $rep = @($actifs | Where-Object { "$($_.Tag.Cle)" -like "repar:*" }); $tch = @($actifs | Where-Object { "$($_.Tag.Cle)" -like "tache:*" })
   if ($rep.Count -or $tch.Count) {
-    $fRep = Join-Path $dossierJournal "a-reparer.json"
-    try {
-      if (-not (Test-Path -LiteralPath $dossierJournal)) { [void](New-Item -ItemType Directory -Path $dossierJournal -Force) }
-      $obj = [ordered]@{ Reparer = @($rep | ForEach-Object { $_.Tag.Cle.Substring(6) }); Taches = @($tch | ForEach-Object { $_.Tag.Cle.Substring(6) }) }
-      [IO.File]::WriteAllText($fRep, ($obj | ConvertTo-Json -Depth 3), (New-Object Text.UTF8Encoding $false))
-      foreach ($o in $rep) { [void]$liste.Add((T "Réparer") + " : " + (T $o.Tag.Titre)) }
-      foreach ($o in $tch) { [void]$liste.Add((T "Désactiver la tâche") + " : " + $o.Tag.Titre) }
-      [void]$plan.Add((EtapeScript "Réparation des réglages" "Reparer-Reglages.ps1" "-NonInteractif -Fichier `"$fRep`""))
-    } catch { Log "Réparer : liste non écrite ($($_.Exception.Message))." }
+    $fRep = Join-Path $dossierJournal ("a-reparer-" + [guid]::NewGuid().ToString("N") + ".json")
+    $etapeRep = EtapeScript "Réparation des réglages" "Reparer-Reglages.ps1" "-NonInteractif -Fichier `"$fRep`""
+    $etapeRep.FichierReparation = $fRep
+    $etapeRep.Reparations = [ordered]@{
+      Reparer = @($rep | ForEach-Object { $_.Tag.Cle.Substring(6) })
+      Taches = @($tch | ForEach-Object { $_.Tag.Cle.Substring(6) })
+    }
+    foreach ($o in $rep) { [void]$liste.Add((T "Réparer") + " : " + (T $o.Tag.Titre)) }
+    foreach ($o in $tch) { [void]$liste.Add((T "Désactiver la tâche") + " : " + $o.Tag.Titre) }
+    [void]$plan.Add($etapeRep)
   }
   # Sauvegarde des valeurs d'origine (pour « Tout annuler ») AVANT toute modification
   $aSauver = @($opts | ForEach-Object { $_.Tag.Cle })
   foreach ($k in "debloat", "telemetrie", "copilot") { if ($on[$k]) { $aSauver += $k } }
-  if ($aSauver.Count) { $plan.Insert(0, (EtapeScript "Sauvegarde des réglages d'origine" "Sauvegarde-Reglages.ps1" "-Sauvegarder -NonInteractif -Elements `"$($aSauver -join ',')`"")) }
+  # Les réparations retiennent leurs valeurs dans leur propre script, mais passent
+  # d'abord par cette étape pour valider que la sauvegarde est lisible et inscriptible.
+  if ($aSauver.Count -or $rep.Count -or $tch.Count) { $plan.Insert(0, (EtapeScript "Sauvegarde des réglages d'origine" "Sauvegarde-Reglages.ps1" "-Sauvegarder -NonInteractif -Elements `"$($aSauver -join ',')`"")) }
   if ($plan.Count) { $plan.Insert(0, (EtapeScript "Point de restauration" "Point-Restauration.ps1" "-NonInteractif")) }
   $risques = @($actifs | Where-Object { $_.Tag.Badge -in @("a", "d") } | ForEach-Object { "$(if ($_.Tag.Badge -eq 'd') { T 'DÉFINITIF' } else { T 'AVANCÉ' }) : $(T $_.Tag.Titre)" })
   # v5.6 : ce que « Tout annuler » ne pourra PAS défaire (dit avant de commencer)
   $nonRev = @($actifs | Where-Object { $_.Tag.Badge -in @("n", "d") } | ForEach-Object {
     if ("$($_.Tag.Cle)" -like "app:*") { T "Installation des applis" } elseif ($_.Tag.Cle -eq "pilote") { T "Installation des pilotes" } else { T $_.Tag.Titre } } | Select-Object -Unique)
-  return @{ Plan = $plan; Liste = $liste; Risques = $risques; NonRev = $nonRev; Edge = [bool]$on["edge"] }
+  return @{ Plan = $plan; Liste = $liste; Risques = $risques; NonRev = $nonRev; Edge = [bool]$on["edge"]; Actifs = $actifs }
 }
 # Fenêtre de confirmation commune (APPLIQUER et OPTIMISER)
-function Confirmer-Plan($r, $titre = $null) {
+function Confirmer-Plan($r, $titre) {
+  if ($VerifierInterface) { return $false }
   if (-not $r.Plan.Count) { [void](Boite (T "Aucun réglage n'est activé.")); return $false }
   $msg = $(if ($titre) { "$titre`n`n" } else { "" }) + (T "LuKZyR Optimisation va faire :") + "`n`n - " + (($r.Liste | ForEach-Object { T $_ }) -join "`n - ") + "`n`n" + (T "Un point de restauration est créé avant de commencer, et les réglages d'origine sont sauvegardés (bouton « Tout annuler »).")
   if ($r.NonRev.Count) { $msg += "`n`n" + (T "Non annulable avec « Tout annuler » :") + " " + ($r.NonRev -join ", ") + "." }
@@ -4024,22 +4461,259 @@ function Confirmer-Plan($r, $titre = $null) {
   if ($r.Edge) { $msg += "`n`n" + (T "ATTENTION : Edge sera désinstallé. Garde un autre navigateur (Brave).") }
   if (@($r.Liste | Where-Object { $_ -eq "Désactiver VBS / intégrité de la mémoire" }).Count) { $msg += "`n`n" + (T "ATTENTION : désactiver VBS réduit un peu la sécurité de Windows.") }
   if ($TestAuto -or $env:LK_TEST) { Log "[Test] Confirmation acceptée automatiquement :"; foreach ($ligne in ($msg -split "`n")) { if ($ligne.Trim()) { Log "   $ligne" } }; return $true }
-  return ((Boite ($msg + "`n`n" + (T "Continuer ?")) "YesNo" $(if ($r.Edge -or $r.Risques.Count) { "Warning" } else { "Question" })) -eq "Yes")
+  return (Afficher-ApercuReglages $r $titre)
 }
-# Bouton OPTIMISER : applique le profil choisi (ou celui conseillé) : point de restauration + sauvegarde + réglages
+# Comparaison en lecture seule. Les états non vérifiés ne sont jamais déduits des interrupteurs.
+function Creer-LignesApercu($actifs) {
+  foreach ($sw in $actifs) {
+    $tag = $sw.Tag
+    $cle = [string]$tag.Cle
+    $nom = if ($tag.ActionPlan) { $tag.ActionPlan } else { $tag.Titre }
+    $avant = "État non vérifié"; $apres = "À appliquer"; $note = ""
+    $inchange = $null
+    $attire = $tag.Badge -in @("a","d","n")
+    switch ($cle) {
+      "optim:ModeJeu" {
+        $mode = Lire-Reg "HKCU:\Software\Microsoft\GameBar" "AutoGameModeEnabled"
+        $autorise = Lire-Reg "HKCU:\Software\Microsoft\GameBar" "AllowAutoGameMode"
+        $dvr = Lire-Reg "HKCU:\System\GameConfigStore" "GameDVR_Enabled"
+        $capture = Lire-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR" "AppCaptureEnabled"
+        if (@($mode,$autorise,$dvr,$capture) -notcontains $null) {
+          $inchange = $mode -eq 1 -and $autorise -eq 1 -and $dvr -eq 0 -and $capture -eq 0
+        }
+        $avant = if ($inchange) { "Déjà configuré" } elseif (@($mode,$autorise,$dvr,$capture) -contains $null) { "État inconnu" } else { "Configuration différente" }
+        $apres = "Activation + capture coupée"
+        if ($inchange) { $note = "Réapplication possible" }
+      }
+      "optim:PlanifGPU" {
+        $v = Lire-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "HwSchMode"
+        if ($v -in 1,2) { $inchange = $v -eq 2 }
+        $avant = if ($inchange) { "Activation demandée" } elseif ($v -eq 1) { "Désactivation demandée" } else { "État inconnu" }
+        $apres = "Activation demandée"; $note = "Redémarrage si pris en charge"
+      }
+      "optim:Transparence" {
+        $v = Lire-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "EnableTransparency"
+        if ($v -in 0,1) { $inchange = $v -eq 0 }
+        $avant = if ($null -eq $inchange) { "État inconnu" } elseif ($inchange) { "Désactivée" } else { "Activée" }
+        $apres = "Désactivée"
+      }
+      "optim:Hibernation" {
+        $nom = "Hibernation"
+        $v = Lire-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Power" "HibernateEnabled"
+        $avant = if ($null -eq $v) { "État inconnu" } elseif ($v -eq 0) { "Désactivée" } else { "Activée" }
+        $apres = "Désactivée"; $note = "Coupe aussi le démarrage rapide."
+        if ($null -ne $v) { $inchange = $v -eq 0 }
+      }
+      "optim:VBS" {
+        # Ne pas assimiler une valeur de configuration à l’état effectif de la protection Windows.
+        $avant = "État non vérifié"; $apres = "Demande de désactivation"; $note = "Redémarrage requis pour la demande"
+      }
+      "optim:NettoyageTemp" { $apres = "Vider" }
+    }
+    $details = @()
+    if ($tag.Badge -eq "a") { $details += (T "Réglage avancé") }
+    if ($tag.Badge -in @("d","n")) { $details += (T "Non annulable") }
+    if ($note) { $details += (T $note) }
+    $groupe = if ($null -eq $inchange) { "inconnu" } elseif ($inchange) { "identique" } else { "change" }
+    @{ Groupe = $groupe; Reglage = (T $nom); Avant = (T $avant); Apres = (T $apres); Note = ($details -join " · "); Inchange = $inchange; Attire = $attire }
+  }
+}
+
+function Avertissements-Apercu($r) {
+  $vbs = @($r.Actifs | Where-Object { $_.Tag.Cle -eq "optim:VBS" })
+  if ($vbs.Count) { T "Désactiver VBS réduit la protection de Windows." }
+  if ($r.Edge) { T "ATTENTION : Edge sera désinstallé. Garde un autre navigateur (Brave)." }
+  if ($r.NonRev.Count) { (T "Non annulable avec « Tout annuler » :") + " " + ($r.NonRev -join ", ") + "." }
+  # VBS est déjà expliqué en tête. Conserver tous les autres avertissements.
+  $doublonVbs = @($vbs | ForEach-Object { (T "AVANCÉ") + " : " + (T $_.Tag.Titre) })
+  $risques = @($r.Risques | Where-Object { $_ -and $_ -notin $doublonVbs })
+  if ($risques.Count) { (T "Options avancées ou définitives :") + " " + ($risques -join " · ") }
+}
+
+function Maj-VueApercu($ui, [string]$groupe) {
+  $grille = $ui.Grille
+  $grille.Rows.Clear()
+  $courantes = @($ui.Lignes | Where-Object { $_.Groupe -eq $groupe })
+  foreach ($e in $courantes) {
+    $i = $grille.Rows.Add([object[]]@($e.Reglage, $e.Avant, $e.Apres, $e.Note))
+    $row = $grille.Rows[$i]
+    $row.Cells[1].Style.ForeColor = $cGris
+    $row.Cells[2].Style.ForeColor = $(if ($e.Attire) { $cOrange } else { $cVif })
+    $row.Cells[2].Style.Font = Police 13 "Bold"
+    $row.Cells[3].Style.ForeColor = $(if ($e.Attire) { $cOrange } else { $cGris })
+    foreach ($cellule in $row.Cells) { $cellule.ToolTipText = [string]$cellule.Value }
+  }
+  $grille.ClearSelection()
+  $ui.Vide.Visible = -not $courantes.Count
+  foreach ($b in $ui.Filtres) {
+    $actif = $b.Tag -eq $groupe
+    $b.ForeColor = $(if ($actif) { $cBlanc } else { $cGris })
+    if ($actif) { $ui.Indicateur.Left = $b.Left; $ui.Indicateur.Width = $b.Width }
+  }
+}
+
+function Creer-FenetreApercu($titre, $lignes, $avertissements) {
+  $d = New-Object Windows.Forms.Form
+  try {
+    $d.Text = T "Aperçu des réglages"
+    $d.StartPosition = "CenterParent"; $d.FormBorderStyle = "FixedDialog"
+    $d.MinimizeBox = $false; $d.MaximizeBox = $false; $d.ShowInTaskbar = $false; $d.BackColor = $cFond
+    $d.AutoScaleMode = "None"; $d.Icon = $f.Icon
+    $zone = [Windows.Forms.Screen]::FromControl($f).WorkingArea
+    $w = [int][math]::Min(940, [math]::Floor($zone.Width / $sc) - 42)
+    $h = [int][math]::Min(566, [math]::Floor($zone.Height / $sc) - 58)
+    $d.ClientSize = Sz $w $h
+    [void](Lbl $d "Aperçu des réglages" 20 15 ($w-40) 29 (Police 24 "Bold") $cBlanc $cFond)
+    $largeurCompteur = [int](($w-48) / 2)
+    $libProfil = Lbl $d $titre 20 49 ($w-48-$largeurCompteur) 21 (Police 13) $cGris $cFond
+    $stat = (T "{0} réglage(s) sélectionné(s)") -f @($lignes).Count
+    $lStat = Lbl $d $stat ($w-20-$largeurCompteur) 49 $largeurCompteur 21 (Police 11.5) $cGris $cFond
+    $lStat.TextAlign = "MiddleRight"
+    $filtres = @(foreach ($entree in @(@("change","Changements"), @("identique","Réglages inchangés"), @("inconnu","État non vérifié"))) {
+      $nb = @($lignes | Where-Object { $_.Groupe -eq $entree[0] }).Count
+      $libelle = "$(T $entree[1]) ($nb)"
+      if ($entree[0] -eq "change") { $xFiltre = 20 }
+      $largeurFiltre = [int][math]::Min(164, [math]::Floor(($w-52)/3))
+      $filtre = Bouton $d $libelle $xFiltre 77 $largeurFiltre 32
+      $filtre.Tag = $entree[0]; $filtre.Fill = $cFond; $filtre.HoverFill = $cCarteSurvol
+      $xFiltre += $largeurFiltre + 6
+      $filtre
+    })
+    $trait = New-Object Windows.Forms.Panel; $trait.BackColor = $cAccent
+    $trait.Location = Pt 20 110; $trait.Size = Sz 126 2; $d.Controls.Add($trait)
+
+    $pied = $h - 55
+    $avertir = @($avertissements | Where-Object { $_ }).Count -gt 0
+    $ha = 23; $haTexte = 0
+    if ($avertir) {
+      $policeAvertissement = Police 12.5
+      $wTexte = S ($w-102)
+      $flags = [Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::NoPrefix
+      $lignesAvertissement = @(foreach ($phrase in $avertissements) {
+        if (-not $phrase) { continue }
+        $mesure = [Windows.Forms.TextRenderer]::MeasureText($phrase, $policeAvertissement, [Drawing.Size]::new($wTexte, 8192), $flags)
+        @{ Texte = $phrase; Hauteur = ($mesure.Height + (S 3)) }
+      })
+      foreach ($ligne in $lignesAvertissement) { $haTexte += $ligne.Hauteur }
+      # L'encadré épouse le texte ; sur un très petit écran, seul son contenu peut défiler.
+      $ha = [int][math]::Min([math]::Min(138, [math]::Max(64, $h-302)), [math]::Max(58, [math]::Ceiling($haTexte/$sc)+38))
+    }
+    $posAvertissement = $pied - $ha - 12
+    $g = New-Object Windows.Forms.DataGridView
+    $g.Location = Pt 20 124; $g.Size = Sz ($w - 40) ($posAvertissement - 137)
+    $g.ReadOnly = $true; $g.AllowUserToAddRows = $false; $g.AllowUserToDeleteRows = $false; $g.AllowUserToOrderColumns = $false
+    $g.AllowUserToResizeRows = $false; $g.AllowUserToResizeColumns = $false; $g.MultiSelect = $false; $g.RowHeadersVisible = $false
+    $g.SelectionMode = "FullRowSelect"; $g.AutoSizeColumnsMode = "Fill"; $g.ScrollBars = "Vertical"; $g.StandardTab = $true
+    $g.BorderStyle = "FixedSingle"; $g.CellBorderStyle = "SingleHorizontal"; $g.GridColor = $cPiste2
+    $g.EnableHeadersVisualStyles = $false; $g.ColumnHeadersBorderStyle = "Single"
+    $g.ColumnHeadersHeightSizeMode = "DisableResizing"; $g.ColumnHeadersHeight = S 35; $g.RowTemplate.Height = S 36
+    $g.Font = Police 13; $g.BackgroundColor = $cCarte; $g.DefaultCellStyle.BackColor = $cCarte
+    $g.AlternatingRowsDefaultCellStyle.BackColor = $cFond
+    $g.DefaultCellStyle.ForeColor = $cBlanc; $g.DefaultCellStyle.SelectionBackColor = $cNavActif; $g.DefaultCellStyle.SelectionForeColor = $cBlanc
+    $g.DefaultCellStyle.Padding = [Windows.Forms.Padding]::new((S 8), 0, (S 6), 0)
+    $g.ColumnHeadersDefaultCellStyle.BackColor = $cCarteSurvol; $g.ColumnHeadersDefaultCellStyle.ForeColor = $cTexte2
+    $g.ColumnHeadersDefaultCellStyle.Font = Police 12 "Bold"; $g.ColumnHeadersDefaultCellStyle.Padding = [Windows.Forms.Padding]::new((S 8), 0, (S 6), 0)
+    $g.AccessibleName = T "Aperçu des réglages"
+    $indice = 0
+    foreach ($col in @("Réglage","Avant","Après application","À savoir")) {
+      $c = New-Object Windows.Forms.DataGridViewTextBoxColumn
+      $c.HeaderText = T $col; $c.Name = "apercu$indice"; $c.SortMode = "NotSortable"
+      $c.FillWeight = @(33,19,23,25)[$indice]
+      [void]$g.Columns.Add($c); $indice++
+    }
+    $d.Controls.Add($g)
+    $vide = Lbl $d "Aucun élément dans cette vue." 34 170 ($w-84) 30 (Police 13) $cGris $cCarte
+    $vide.BringToFront()
+    $defileAvertissements = $null; $lireAvertissements = $null
+    if ($avertir) {
+      $fondA = if ($script:themeClair) { Hex "#fff4e9" } else { Hex "#29231f" }
+      $bordA = if ($script:themeClair) { Hex "#d7ad82" } else { Hex "#605044" }
+      $carte = New-Object LkCard; $carte.Location = Pt 20 $posAvertissement; $carte.Size = Sz ($w - 40) $ha
+      $carte.Fill = $fondA; $carte.Border = $bordA; $carte.Radius = S 8; $d.Controls.Add($carte)
+      [void](Icone $carte "alert" 10 8 20 20 16 $cOrange $fondA)
+      [void](Lbl $carte "À vérifier" 36 8 ($w-90) 19 (Police 12.5 "Bold") $cOrange $fondA)
+      $defileAvertissements = New-Object LkScroll; $defileAvertissements.BackColor = $fondA
+      $defileAvertissements.Bar = S 8; $defileAvertissements.Thumb = $cPouce; $defileAvertissements.Step = S 24
+      $defileAvertissements.Location = Pt 36 28; $defileAvertissements.Size = Sz ($w-88) ($ha-33)
+      $defileAvertissements.AccessibleName = T "À vérifier"; $defileAvertissements.AccessibleDescription = $avertissements -join "`n"
+      $defileAvertissements.TabStop = $false
+      $carte.Controls.Add($defileAvertissements)
+      $y = 0
+      foreach ($ligne in $lignesAvertissement) {
+        $lib = Lbl $defileAvertissements.Content $ligne.Texte 0 0 1 1 $policeAvertissement $cBlanc $fondA
+        $lib.Location = [Drawing.Point]::new(0, $y); $lib.Size = [Drawing.Size]::new($wTexte, $ligne.Hauteur)
+        $lib.AutoEllipsis = $false
+        $y += $ligne.Hauteur
+      }
+      $defileAvertissements.Recalc()
+      if ($haTexte + (S 4) -gt $defileAvertissements.Height) {
+        $lireAvertissements = Bouton $carte "Lire les avertissements" ($w-246) 3 184 24
+        $lireAvertissements.Tag = $defileAvertissements.AccessibleDescription
+        $lireAvertissements.Add_Click({ [void](Boite $this.Tag "OK" "Warning") })
+      }
+    } else {
+      [void](Lbl $d "Les réglages déjà en place peuvent être réappliqués." 20 $posAvertissement ($w-40) 21 (Police 12) $cGris $cFond)
+    }
+    $sep = New-Object Windows.Forms.Panel; $sep.Location = Pt 0 $pied; $sep.Size = Sz $w 1; $sep.BackColor = $cPiste2; $d.Controls.Add($sep)
+    $rappel = Lbl $d "Aucun changement avant de cliquer sur Appliquer." 20 ($pied+10) ($w-306) 36 (Police 12) $cGris $cFond
+    $rappel.TextAlign = "MiddleLeft"
+    $annuler = Bouton $d "Annuler" ($w-260) ($pied+10) 110 35
+    $appliquer = Bouton $d "Appliquer" ($w-140) ($pied+10) 120 35 -Principal
+    $annuler.Add_Click({ $this.FindForm().DialogResult = [Windows.Forms.DialogResult]::Cancel })
+    $appliquer.Add_Click({ $this.FindForm().DialogResult = [Windows.Forms.DialogResult]::OK })
+    $d.Add_KeyDown({ if ($_.KeyCode -eq [Windows.Forms.Keys]::Escape) { $this.DialogResult = [Windows.Forms.DialogResult]::Cancel; $_.SuppressKeyPress = $true } })
+    $d.KeyPreview = $true; $d.ActiveControl = $annuler
+    $ui = @{ Fenetre = $d; Grille = $g; Vide = $vide; Annuler = $annuler; Filtres = $filtres; Profil = $libProfil; Compteur = $lStat; Indicateur = $trait; Lignes = @($lignes); Avertissements = $defileAvertissements; LireAvertissements = $lireAvertissements }
+    $d.Tag = $ui
+    foreach ($b in $filtres) { $b.Add_Click({ $fenetre = $this.FindForm(); Maj-VueApercu $fenetre.Tag $this.Tag }) }
+    $premier = $filtres | Where-Object { $_.Tag -in $ui.Lignes.Groupe } | Select-Object -First 1
+    Maj-VueApercu $ui $(if ($premier) { $premier.Tag } else { "change" })
+    $tip.SetToolTip($lStat, (T "Les réglages déjà en place peuvent être réappliqués."))
+    return $ui
+  } catch { $d.Dispose(); throw }
+}
+
+function Afficher-ApercuReglages($r, $titre) {
+  $ui = Creer-FenetreApercu $titre @(Creer-LignesApercu $r.Actifs) @(Avertissements-Apercu $r)
+  try {
+    return ($ui.Fenetre.ShowDialog($f) -eq [Windows.Forms.DialogResult]::OK)
+  } finally { $ui.Fenetre.Dispose() }
+}
+
+# Accueil : affiche le profil choisi (ou conseillé) avant l’exécution.
 function Optimiser {
   if ($script:enCours) { return }
-  $k = if ($script:profilChoisi) { $script:profilChoisi } elseif ($portable) { "portable" } else { "gaming" }
-  if ($script:profilChoisi -ne $k) { Choisir-Profil $k }
-  $r = Construire-Plan $cles
-  $nb = $r.Liste.Count
-  if (-not (Confirmer-Plan $r ((T "Profil") + " : " + (T $profils[$k].Nom) + " · " + $(if ($script:langue -eq "en") { "$nb settings" } else { "$nb réglages" })))) { return }
+  $k = if ($script:profilChoisi) { $script:profilChoisi } elseif ($portable) { "portable" } elseif (-not $energieConnue) { "equilibre" } else { "gaming" }
+  $profilParDefaut = if ($script:profilChoisi) { "" } else { $k }
+  $r = Construire-Plan $cles -ProfilParDefaut $profilParDefaut
+  if (-not (Confirmer-Plan $r ((T "Profil") + " : " + (T $profils[$k].Nom)))) { return }
+  if ($profilParDefaut) { Choisir-Profil $k }
   Lancer-Plan $r.Plan -Ici -Resume $r.Liste -Titre ((T "Profil") + " " + (T $profils[$k].Nom))
 }
 
 $script:plan = $null; $script:idx = -1; $script:proc = $null; $script:nbEtapes = 0
 $tMoteur = New-Object Windows.Forms.Timer; $tMoteur.Interval = 250
 $script:occupe = $false
+
+# Toute impossibilité de disposer d'un point de restauration (erreur du script ou
+# échec de son lancement) passe par la même confirmation avant l'étape suivante.
+function Confirmer-ContinuationSansPoint {
+  $msgPR = (T "Le point de restauration n'a pas pu être créé (détail dans le Journal).") + "`n`n" + (T "Continuer quand même, SANS point de restauration ?") + "`n" + (T "Non = tout arrêter : rien n'a encore été modifié.")
+  $repPR = if ($TestAuto -or $env:LK_TEST) { if ($env:LK_POINT -eq "non") { "No" } else { "Yes" } } else { "$(Boite $msgPR "YesNo" "Warning")" }
+  Log ("Point de restauration impossible : " + $(if ($repPR -eq "Yes") { "l'utilisateur continue sans." } else { "arrêt demandé, rien n'a été modifié." }))
+  return ($repPR -eq "Yes")
+}
+
+# La sauvegarde des valeurs d'origine est un prérequis : sans elle, aucune
+# modification ne doit commencer et l'utilisateur ne peut pas forcer la suite.
+function Arreter-EchecSauvegarde($detail) {
+  $script:raisonArret = (T "Impossible d'enregistrer") + " : " + (T "Sauvegarde des réglages d'origine") + "."
+  Signaler-EchecSauvegarde "Optimisation" $detail
+  Log "Arrêt avant toute modification."
+  $script:arrete = $true; $script:proc = $null; $script:idx = $script:nbEtapes
+  Fin-Execution
+}
+
 $tMoteur.Add_Tick({
   # Garde anti ré-entrance : ouvrir une page web peut traiter des messages et relancer le minuteur
   if ($script:occupe) { return }
@@ -4049,10 +4723,18 @@ $tMoteur.Add_Tick({
 function Tick-Moteur {
   if ($script:proc) {
     $l = $null
-    while ($script:proc.Lines.TryDequeue([ref]$l)) { Log "   $l"; if ($l -match '==>\s*(.+)$') { $et = $script:plan[$script:idx].Nom; $compteur.Text = if ($matches[1].Trim() -eq $et) { "$et..." } else { "$et : $($matches[1].Trim())" } } }
-    if (-not $script:proc.Done) { return }
-    while ($script:proc.Lines.TryDequeue([ref]$l)) { Log "   $l" }
+    $lot = New-Object 'System.Collections.Generic.List[string]'
+    while ($lot.Count -lt 100 -and $script:proc.Lines.TryDequeue([ref]$l)) {
+      $lot.Add("   $l")
+      if ($l -match '==>\s*(.+)$') {
+        $et = $script:plan[$script:idx].Nom
+        $compteur.Text = if ($matches[1].Trim() -eq $et) { "$et..." } else { "$et : $($matches[1].Trim())" }
+      }
+    }
+    if ($lot.Count) { Log $lot }
+    if (-not $script:proc.Done -or -not $script:proc.Lines.IsEmpty) { return }
     $code = $script:proc.ExitCode
+    $script:proc.Close()
     Log ("Fin : " + $script:plan[$script:idx].Nom + $(if ($code -ne 0) { " (code $code)" } else { "" }))
     $nomEt = $script:plan[$script:idx].Nom
     if ($nomEt -eq "Point de restauration") {
@@ -4060,12 +4742,27 @@ function Tick-Moteur {
       # v5.14 : code 2 = point récent (moins de 10 min) réutilisé, dit tel quel (pas « créé »)
       $script:pointOk = ($code -eq 0 -or $code -eq 2); $script:pointReutilise = ($code -eq 2)
       if ($code -eq 2) { $code = 0; Log "   Point de restauration récent réutilisé (aucun nouveau point créé)." }
-      if (-not $script:pointOk) {
-        $msgPR = (T "Le point de restauration n'a pas pu être créé (détail dans le Journal).") + "`n`n" + (T "Continuer quand même, SANS point de restauration ?") + "`n" + (T "Non = tout arrêter : rien n'a encore été modifié.")
-        $repPR = if ($TestAuto -or $env:LK_TEST) { if ($env:LK_POINT -eq "non") { "No" } else { "Yes" } } else { "$(Boite $msgPR "YesNo" "Warning")" }
-        Log ("Point de restauration impossible : " + $(if ($repPR -eq "Yes") { "l'utilisateur continue sans." } else { "arrêt demandé, rien n'a été modifié." }))
-        if ($repPR -ne "Yes") { $script:arrete = $true; $script:proc = $null; $script:idx = $script:nbEtapes; Fin-Execution; return }
+      if ($code -eq 3) {
+        $script:nbErreurs++; $script:etapesErreur += (T $nomEt)
+        Arreter-EchecSauvegarde "contrôle préalable impossible dans l'étape de restauration (code 3)"
+        return
       }
+      if ($code -eq 4) {
+        $script:nbErreurs++; $script:etapesErreur += (T $nomEt)
+        $script:raisonArret = T "Impossible de rétablir la fréquence des points de restauration. Consulte le Journal."
+        $script:arrete = $true; $script:proc = $null; $script:idx = $script:nbEtapes; Fin-Execution; return
+      }
+      if (-not $script:pointOk) {
+        if (-not (Confirmer-ContinuationSansPoint)) {
+          $script:raisonArret = T "Le point de restauration n'a pas pu être créé : tu as choisi de tout arrêter."
+          $script:arrete = $true; $script:proc = $null; $script:idx = $script:nbEtapes; Fin-Execution; return
+        }
+      }
+    }
+    if ($nomEt -eq "Sauvegarde des réglages d'origine" -and $code -ne 0) {
+      $script:nbErreurs++; $script:etapesErreur += (T $nomEt)
+      Arreter-EchecSauvegarde "code de sortie $code"
+      return
     }
     if ($code -ne 0) {
       $script:nbErreurs++; $script:etapesErreur += (T $script:plan[$script:idx].Nom)
@@ -4083,32 +4780,60 @@ function Tick-Moteur {
   try { $orb.SetProgress([float]($script:idx / [math]::Max(1, $script:nbEtapes))) } catch {}
   $hD.Text = ((T "Étape {0}/{1}") -f ($script:idx + 1), $script:nbEtapes) + " · " + (T $e.Nom) + "..."
   Log "=== $($e.Nom) ==="
-  if ($e.Url) { Start-Process $e.Url; Log "   Page officielle ouverte : $($e.Url)"; return }
-  try { $script:proc = New-Object LkProc; $script:proc.Start($e.Fichier, $e.Args) }
+  try {
+    if ($e.Url) {
+      Start-Process $e.Url -ErrorAction Stop
+      Log "   Page officielle ouverte : $($e.Url)"
+      return
+    }
+    if ($e.FichierReparation) {
+      [void][IO.Directory]::CreateDirectory($dossierJournal)
+      [IO.File]::WriteAllText($e.FichierReparation, ($e.Reparations | ConvertTo-Json -Depth 3))
+    }
+    $script:proc = New-Object LkProc -ErrorAction Stop
+    $script:proc.Start($e.Fichier, $e.Args)
+  }
   catch {
     # v5.6 : une étape qui ne démarre pas compte comme une erreur (avant : comptée comme réussie)
-    Log "   Impossible de lancer : $($_.Exception.Message)"; $script:proc = $null
+    $detailLancement = $_.Exception.Message
+    Log "   Impossible de lancer : $detailLancement"
+    if ($script:proc) { $script:proc.Close(); $script:proc = $null }
     $script:nbErreurs++; $script:etapesErreur += (T $e.Nom)
-    if ($e.Nom -eq "Point de restauration") { $script:pointOk = $false }
+    if ($e.Nom -eq "Point de restauration") {
+      $script:pointOk = $false
+      if (-not (Confirmer-ContinuationSansPoint)) {
+        $script:raisonArret = T "Le point de restauration n'a pas pu être créé : tu as choisi de tout arrêter."
+        $script:arrete = $true; $script:idx = $script:nbEtapes; Fin-Execution; return
+      }
+    }
+    elseif ($e.Nom -eq "Sauvegarde des réglages d'origine") {
+      Arreter-EchecSauvegarde ("erreur de lancement : " + $detailLancement)
+      return
+    }
   }
 }
 
 function Fin-Execution {
   $tMoteur.Stop(); $script:enCours = $false
   $fondProg.Value = 100
-  Log "Tout est fini ! Redémarre le PC pour appliquer les changements. Journal : $fichierJournal"
-  $compteur.ForeColor = $cVert; $compteur.Text = (T "Terminé. Redémarre le PC pour tout appliquer.")
-  if ($script:arrete) { $compteur.ForeColor = $cOrange; $compteur.Text = (T "Arrêté : rien n'a été modifié.") }
+  if ($script:arrete) { Log ("Exécution arrêtée : " + $script:raisonArret) }
+  else { Log "Exécution terminée. Journal : $fichierJournal" }
+  $vue = Etat-Resume ((Get-Date) - $script:debut)
+  $compteur.ForeColor = if ($vue.Ok) { $cVert } else { $cOrange }
+  $compteur.Text = if ($script:arrete) { $script:raisonArret } else { $vue.Titre }
   $bAppliquer.Busy = $false; $fondProg.Busy = $false
   $bAppliquer.Text = (T "TERMINÉ"); $bAppliquer.Enabled = $true
-  $orb.Busy = $false; $bOpti.Busy = $false; $orb.Text = (T "TERMINÉ"); $orb.Sub = (T "Redémarre le PC")
+  $orb.Busy = $false; $bOpti.Busy = $false; $orb.Text = (T "TERMINÉ"); $orb.Sub = $(if ($vue.Redemarrer -and $vue.Ok) { T "Redémarre le PC" } else { "" })
   # après « Tout annuler », le bouton redevient OPTIMISER (l'appli n'est plus « optimisée »)
-  if ($script:estRestauration) { $orb.Text = (T "OPTIMISER"); $orb.Sub = (T "Redémarre le PC") }
+  if ($script:estRestauration) { $orb.Text = (T "OPTIMISER") }
   foreach ($pl in $pillules.Values) { $pl.Enabled = $true }
   # v5.14 : un réglage indisponible sur ce PC (Edge absent, hibernation sur batterie...) reste grisé
   foreach ($sw in $toggles) { $sw.Enabled = -not $sw.Tag.Indispo }
-  if ($script:arrete) { }
-  elseif (-not $script:estRestauration) { Enregistrer-Pref "DerniereOptimisation" (Get-Date -Format "dd/MM HH:mm") } else { Enregistrer-Pref "DerniereOptimisation" "" }
+  if ($vue.Ok) {
+    if ($script:estRestauration) { Enregistrer-Pref "DerniereOptimisation" "" }
+    elseif (-not $script:sansPoint) { Enregistrer-Pref "DerniereOptimisation" (Get-Date -Format "dd/MM HH:mm") }
+  }
+  try { Maj-EtatHibernation } catch {}
   try { Maj-AlerteOptim } catch { Log "Alerte optimisation : $($_.Exception.Message)" }
   try { Maj-Alertes } catch {}
   # Après « Tout annuler » : relire Démarrage et Réseau au prochain affichage (état d'origine remis)
@@ -4116,91 +4841,180 @@ function Fin-Execution {
   # v5.14 : Réparer et Diagnostic relus après chaque opération (ce qui a été réparé disparaît de la liste)
   if (-not $script:arrete) { $script:reparRes = $null; $script:diagRes = $null; foreach ($pn in "reparer", "diagnostic") { $script:pages[$pn].Construite = $false }; if ($script:pageActive -in @("reparer", "diagnostic")) { try { Afficher $script:pageActive -Forcer } catch {} } }
   $hero.SetProg(100); try { $orb.SetProgress(1) } catch {}; $hD.Text = $texteHero; $tCacheProg.Start()
-  $duree = [math]::Max(1.0, [math]::Round(((Get-Date) - $script:debut).TotalMinutes))
-  Log ("Résumé : " + $script:resume.Count + " élément(s), $duree min, $($script:nbErreurs) erreur(s).")
+  Log ("Résumé : " + $vue.Meta)
   if ($TestAuto) { [IO.File]::WriteAllText((Join-Path $dossierJournal "test-termine.txt"), $fichierJournal) }
-  else { Afficher-Resume $duree }
+  else { Afficher-Resume $vue }
 }
 $tCacheProg = New-Object Windows.Forms.Timer; $tCacheProg.Interval = 4000
 $tCacheProg.Add_Tick({ $tCacheProg.Stop(); if (-not $script:enCours) { $hero.SetProg(-1); try { $orb.SetProgress(-1) } catch {}; try { Maj-Score } catch {} } })
 
 # Fenêtre de résumé après OPTIMISER / APPLIQUER / Tout annuler : ce qui a été fait + redémarrage
-function Afficher-Resume($duree) {
-  $resto = $script:estRestauration
-  $fr = New-Object Windows.Forms.Form; $fr.FormBorderStyle = "None"; $fr.StartPosition = "CenterParent"; $fr.ShowInTaskbar = $false
-  $fr.BackColor = $cCarteSurvol; $fr.ClientSize = Sz 520 430; $fr.Font = Police 13; $fr.KeyPreview = $true; $fr.AutoScaleMode = "None"
-  DoubleTampon $fr
-  $cd = New-Object LkCard; $cd.Fill = $cCarte; $cd.Radius = S 16; $cd.Location = Pt 1 1; $cd.Size = Sz 518 428; $fr.Controls.Add($cd)
-  $ok = ($script:nbErreurs -eq 0) -and -not $script:arrete
-  $colR = if ($ok) { $cVert } else { $cOrange }
-  $ic = Icone $cd $(if ($ok) { "check-circle" } else { "alert" }) 22 18 44 44 26 $colR $cCarte -Puce $colR
-  $titre = if ($script:arrete) { T "Arrêté : rien n'a été modifié" } elseif ($resto) { T "Réglages d'origine remis" } elseif ($ok) { T "Optimisation terminée" } else { T "Terminé, avec des erreurs" }
-  [void](Lbl $cd $titre 74 20 420 30 (Police 20 "Bold") $cBlanc $cCarte)
-  $n = $script:resume.Count
-  # v5.6 : « point de restauration créé » seulement s'il l'a vraiment été
-  $sousT = if ($script:arrete) { T "Le point de restauration n'a pas pu être créé : tu as choisi de tout arrêter." }
-    elseif ($script:sansPoint) { ((T "{0} élément(s) traité(s) en {1} min.") -f $n, $duree) }
-    elseif ($resto) { ((T "{0} valeur(s) d'origine remise(s) en {1} min.") -f $n, $duree) }
-    elseif ($script:pointOk -and $script:pointReutilise) { ((T "{0} réglage(s) appliqué(s) en {1} min · point de restauration récent réutilisé (créé il y a moins de 10 min).") -f $n, $duree) }
-    elseif ($script:pointOk) { ((T "{0} réglage(s) appliqué(s) en {1} min · point de restauration créé.") -f $n, $duree) }
-    else { ((T "{0} réglage(s) appliqué(s) en {1} min · SANS point de restauration.") -f $n, $duree) }
-  if ($script:arrete) { $script:resume = @(); $n = 0 }
-  if ($script:titreResume) { $sousT = "$($script:titreResume) · $sousT" }
-  [void](Lbl $cd $sousT 75 52 420 34 (Police 12) $cGris $cCarte)   # 2 lignes : jamais coupé
-  $aff = @($script:resume | Select-Object -First 12 | ForEach-Object { [string][char]0x2713 + "  " + (T $_) })
-  if ($n -gt $aff.Count) { $aff += "...  " + ((T "et {0} autre(s)") -f ($n - $aff.Count)) }
-  # une ligne par réglage, avec la même icône « coche » que le reste de l'appli
-  $yL = 94
-  foreach ($l in $aff) {
-    $tx = $l -replace "^\u2713  ", ""
-    if ($l -match "^\u2713") { [void](Icone $cd "check" 26 ($yL + 1) 16 16 13 $colR $cCarte) }
-    [void](Lbl $cd $tx 48 $yL 450 18 (Police 12.5) $cTexte2 $cCarte); $yL += 17
+function Etat-Resume([TimeSpan]$duree) {
+  $s = [int][Math]::Max(0, [Math]::Ceiling($duree.TotalSeconds))
+  $temps = if ($s -lt 60) { "$s s" }
+    elseif ($s -lt 3600) { "{0} min {1:00} s" -f ([Math]::Floor($s / 60)), ($s % 60) }
+    else { "{0} h {1:00} min" -f ([Math]::Floor($s / 3600)), ([Math]::Floor(($s % 3600) / 60)) }
+  $ok = (-not $script:arrete -and $script:nbErreurs -eq 0)
+  $titre = if ($script:arrete) { T "Exécution arrêtée" }
+    elseif (-not $ok) { T "Terminé, avec des erreurs" }
+    elseif ($script:estRestauration) { T "Réglages d'origine remis" }
+    elseif ($script:sansPoint) { T "Opération terminée" }
+    else { T "Optimisation terminée" }
+  $lignes = @()
+  $legende = ""; $raison = ""; $point = ""; $meta = $temps
+  if ($script:arrete) { $raison = $script:raisonArret }
+  elseif (-not $ok) {
+    $lignes = @($script:etapesErreur | Where-Object { $_ })
+    $legende = T "Étapes en échec"
+    $info = if ($script:nbErreurs -eq 1) { T "{0} étape en échec" } else { T "{0} étapes en échec" }
+    $meta = ($info -f $script:nbErreurs) + " · $temps"
+  } else {
+    $lignes = @($script:resume | ForEach-Object { T $_ })
+    $legende = if ($script:estRestauration) { T "Réglages restaurés" } else { T "Éléments traités" }
+    $info = if ($lignes.Count -eq 1) { T "{0} élément traité" } else { T "{0} éléments traités" }
+    $meta = ($info -f $lignes.Count) + " · $temps"
   }
-  $msg = if ($script:nbErreurs) { "/!\ " + ((T "{0} étape(s) avec une erreur : {1}. Détails dans le Journal.") -f $script:nbErreurs, ($script:etapesErreur -join ", ")) } else { T "Redémarre le PC pour que tout soit pris en compte." }
-  [void](Lbl $cd $msg 26 330 470 36 (Police 12) $(if ($script:nbErreurs) { $cOrange } else { $cGris }) $cCarte)
-  $bR = Bouton $cd "Redémarrer maintenant" 26 370 220 42 -Principal
-  $bP = Bouton $cd "Plus tard" 256 370 110 42
-  $bJ = Bouton $cd "Voir le journal" 376 370 118 42
-  $bR.Add_Click({ $fr.Tag = "redemarrer"; $fr.Close() })
-  $bP.Add_Click({ $fr.Close() })
-  $bJ.Add_Click({ $fr.Close(); Afficher "journal" })
-  $fr.Add_KeyDown({ if ($_.KeyCode -eq "Escape") { $fr.Close() } })
-  $cd.Add_MouseDown({ if ($_.Button -eq "Left") { [LkNative]::Drag($fr) } })
-  Log ("Résumé affiché : $titre · $sousT")
-  foreach ($l in $aff) { Log "   $l" }
-  if ($env:LK_TEST) {
-    # Tests : fenêtre non bloquante, refermée toute seule ; jamais de redémarrage
-    $fr.Owner = $f; $fr.StartPosition = "Manual"; $fr.Location = New-Object Drawing.Point(($f.Left + [int](($f.Width - $fr.Width) / 2)), ($f.Top + [int](($f.Height - $fr.Height) / 2)))
-    $fr.Show($f); $script:frResume = $fr
-    $tR = New-Object Windows.Forms.Timer; $tR.Interval = 30000; $tR.Add_Tick({ $this.Stop(); try { $script:frResume.Close() } catch {} }); $tR.Start()
-    return
+  if (-not ($script:arrete -or $script:estRestauration -or $script:sansPoint)) {
+    $point = if ($script:pointReutilise) { T "Point de restauration récent réutilisé." }
+      elseif ($script:pointOk) { T "Point de restauration créé." }
+      else { T "Exécution sans point de restauration." }
   }
-  [void]$fr.ShowDialog($f)
-  if ($fr.Tag -eq "redemarrer") { Log "Redémarrage demandé."; Restart-Computer -Force }
+  return @{
+    Titre = $titre; Ok = $ok; Meta = $meta; Legende = $legende; Lignes = $lignes; Raison = $raison; Point = $point
+    Contexte = if ($lignes -notcontains $script:titreResume) { $script:titreResume } else { "" }
+    Redemarrer = (-not ($script:arrete -or $script:sansRedemarrage))
+  }
 }
 
-$bAppliquer.Add_Click({
+function Texte-Resume($parent, $texte, $x, $y, $w, $min, $font, $couleur, $fond) {
+  $l = Lbl $parent $texte $x $y $w $min $font $couleur $fond
+  $l.UseCompatibleTextRendering = $true; $l.AutoEllipsis = $false
+  $l.Height = [Math]::Max((S $min), $l.GetPreferredSize((Sz $w 0)).Height)
+  return $l
+}
+
+function Afficher-Resume($vue) {
+  $fr = New-Object Windows.Forms.Form; $fr.FormBorderStyle = "None"; $fr.StartPosition = "CenterParent"; $fr.ShowInTaskbar = $false
+  $fr.Text = $vue.Titre; $fr.BackColor = $cBord; $fr.Font = Police 13; $fr.KeyPreview = $true; $fr.AutoScaleMode = "None"
+  DoubleTampon $fr
+  $cd = New-Object LkCard; $cd.Fill = $cCarte; $cd.Radius = S 16; $cd.Location = Pt 1 1; $fr.Controls.Add($cd)
+  $colR = if ($vue.Ok) { $cVert } else { $cOrange }
+  $ic = Icone $cd $(if ($vue.Ok) { "check-circle" } else { "alert" }) 22 20 50 50 25 $colR $cCarte -Puce $colR
+  $ic.ShowChip = $true; $ic.Radius = S 13
+  [void](Texte-Resume $cd $vue.Titre 84 19 398 32 (Police 22 "Bold") $cBlanc $cCarte)
+  [void](Lbl $cd $vue.Meta 86 54 397 20 (Police 13) $cGris $cCarte)
+  $fermer = Bouton $cd "" 496 24 38 34
+  $fermer.Icon = "x"; $fermer.AccessibleName = T "Fermer"; $fermer.TabStop = $false
+  $fermer.Add_Click({ $this.FindForm().Close() })
+  $y = 89
+  if ($vue.Contexte) {
+    $contexte = Texte-Resume $cd $vue.Contexte 22 $y 512 20 (Police 13 "Bold") $cTexte2 $cCarte
+    $y = [Math]::Ceiling($contexte.Bottom / $sc) + 8
+  }
+  if ($vue.Raison) {
+    $motif = Texte-Resume $cd $vue.Raison 22 $y 512 22 (Police 13) $cOrange $cCarte
+    $y = [Math]::Ceiling($motif.Bottom / $sc) + 10
+  }
+  if ($vue.Lignes.Count) {
+    [void](Lbl $cd $vue.Legende 22 $y 510 20 (Police 12 "Bold") $cGris $cCarte)
+    $y += 24
+    $liste = New-Object LkScroll; $liste.Location = Pt 22 $y; $liste.Size = Sz 512 32
+    $liste.BackColor = $cCarte; $liste.Thumb = $cPouce; $liste.Bar = S 8; $liste.Step = S 48
+    $yl = 0
+    foreach ($ligne in $vue.Lignes) {
+      $ligneCarte = New-Object LkCard; $ligneCarte.Location = Pt 0 $yl; $ligneCarte.Fill = $cCarteSurvol; $ligneCarte.Radius = S 8
+      $texte = Texte-Resume $ligneCarte $ligne 34 6 451 20 (Police 13) $cBlanc $cCarteSurvol
+      $hl = [Math]::Ceiling($texte.Height / $sc) + 12
+      $ligneCarte.Size = Sz 496 $hl
+      [void](Icone $ligneCarte $(if ($vue.Ok) { "check" } else { "alert" }) 8 4 21 24 14 $colR $cCarteSurvol)
+      $liste.Content.Controls.Add($ligneCarte); $yl += $hl + 5
+    }
+    $vueListe = [Math]::Min(172, $yl)
+    $liste.Height = S $vueListe
+    $cd.Controls.Add($liste); $liste.Recalc()
+    $y += $vueListe + 12
+  }
+  if ($vue.Point) {
+    $point = Texte-Resume $cd $vue.Point 22 $y 512 20 (Police 12) $cGris $cCarte
+    $y = [Math]::Ceiling($point.Bottom / $sc) + 10
+  }
+  if ($vue.Redemarrer -and $vue.Ok) {
+    $note = Texte-Resume $cd (T "Certains réglages prennent effet au redémarrage.") 22 $y 512 20 (Police 12) $cGris $cCarte
+    $y = [Math]::Ceiling($note.Bottom / $sc) + 8
+  }
+  $trait = New-Object Windows.Forms.Panel; $trait.Location = Pt 22 $y; $trait.Size = Sz 512 1; $trait.BackColor = $cPiste
+  $cd.Controls.Add($trait); $y += 14
+  $bJ = Bouton $cd "Voir le journal" 22 $y 150 42 -Principal:(-not $vue.Ok)
+  $bJ.Icon = "nav-journal"
+  $bJ.Add_Click({ $fen = $this.FindForm(); $fen.Tag = "journal"; $fen.Close() })
+  $bP = Bouton $cd $(if ($vue.Redemarrer -and $vue.Ok) { "Plus tard" } else { "Fermer" }) 420 $y 114 42 -Principal:($vue.Ok -and -not $vue.Redemarrer)
+  $bP.Add_Click({ $this.FindForm().Close() })
+  if ($vue.Redemarrer) {
+    $bP.Left = S 188
+    $bR = Bouton $cd "Redémarrer maintenant" 312 $y 222 42 -Principal:$vue.Ok
+    $bR.Icon = "refresh"
+    $bR.Add_Click({ $fen = $this.FindForm(); $fen.Tag = "redemarrer"; $fen.Close() })
+  }
+  $fr.ClientSize = Sz 558 ($y + 60); $cd.Size = Sz 556 ($y + 58)
+  $fr.Add_KeyDown({ if ($_.KeyCode -eq "Escape") { $_.Handled = $true; $this.Close() } })
+  $cd.Add_MouseDown({ if ($_.Button -eq "Left") { [LkNative]::Drag($this.FindForm()) } })
+  $fr.ActiveControl = $bP
+  Log ("Résumé affiché : " + $vue.Titre)
+  foreach ($l in $vue.Lignes) { Log "   $l" }
+  if ($env:LK_TEST) {
+    # En mode test, la fenêtre reste accessible à l'automatisation et n'exécute aucun redémarrage.
+    $fr.StartPosition = "Manual"; $fr.Location = New-Object Drawing.Point(($f.Left + [int](($f.Width - $fr.Width) / 2)), ($f.Top + [int](($f.Height - $fr.Height) / 2)))
+    $script:frResume = $fr
+    $tR = New-Object Windows.Forms.Timer; $tR.Interval = 30000; $tR.Tag = $fr
+    $tR.Add_Tick({ $this.Stop(); if (-not $this.Tag.IsDisposed) { $this.Tag.Close() } })
+    $fr.Add_FormClosed({
+      $tR.Dispose()
+      if ($this.Tag -eq "journal") { Afficher "journal" }
+    }.GetNewClosure())
+    $fr.Show($f); $tR.Start()
+    return
+  }
+  try { [void]$fr.ShowDialog($f); $choix = $fr.Tag } finally { $fr.Dispose() }
+  if ($choix -eq "journal") { Afficher "journal" }
+  if ($choix -eq "redemarrer" -and (Boite (T "Enregistre ton travail avant de redémarrer le PC. Redémarrer maintenant ?") "YesNo" "Question") -eq "Yes") {
+    try { Log "Redémarrage demandé."; Restart-Computer -ErrorAction Stop }
+    catch { Log "Redémarrage impossible : $($_.Exception.Message)"; [void](Boite (T "Le PC n'a pas pu redémarrer. Consulte le Journal.") "OK" "Error") }
+  }
+}
+
+function Appliquer-Accueil($r) {
+  if ($script:enCours) { return }
+  if (Confirmer-Plan $r (T "Réglages sélectionnés")) { Lancer-Plan $r.Plan -Ici -Resume $r.Liste }
+}
+function Appliquer-Selection {
   if ($script:enCours) { return }
   $r = Construire-Plan
+  if ($script:pageActive -eq "accueil") { Appliquer-Accueil $r; return }
   # v5.6 : APPLIQUER prend les cases cochées de TOUTES les pages : on le dit, et on propose « seulement cette page »
   $pg = $script:pageActive
   $coches = @($toggles | Where-Object { $_.Checked -and $_.Enabled })
   $ici = @($coches | Where-Object { (Page-De $_) -eq $pg })
   $ailleurs = @($coches | Where-Object { (Page-De $_) -ne $pg })
-  if ($ici.Count -and $ailleurs.Count) {
+  if ($ailleurs.Count) {
     $nomP = if ($nomsSousPages[$pg]) { T $nomsSousPages[$pg] } else { T $pages[$pg].Titre }
     $autres = @($ailleurs | ForEach-Object { $p2 = Page-De $_; if ($nomsSousPages[$p2]) { T $nomsSousPages[$p2] } elseif ($p2) { T $pages[$p2].Titre } } | Where-Object { $_ } | Select-Object -Unique)
-    $msgP = (T "APPLIQUER prend en compte les cases cochées de TOUTES les pages.") + "`n`n" +
-      ((T "Sur cette page (« {0} ») : {1} élément(s).") -f $nomP, $ici.Count) + "`n" +
-      ((T "Sur d'autres pages ({0}) : {1} élément(s).") -f ($autres -join ", "), $ailleurs.Count) + "`n`n" +
-      (T "Oui = tout appliquer") + "`n" + (T "Non = seulement cette page") + "`n" + (T "Annuler = ne rien faire")
-    $rep = if ($TestAuto -or $env:LK_TEST) { if ($env:LK_APPLIQUER -eq "page") { "No" } else { "Yes" } } else { "$(Boite $msgP "YesNoCancel" "Question")" }
-    if ($env:LK_TEST) { Log "[Test] Choix APPLIQUER : $rep ($($ici.Count) ici, $($ailleurs.Count) ailleurs)" }
-    if ($rep -eq "Cancel") { return }
-    if ($rep -eq "No") { $r = Construire-Plan @($ici | ForEach-Object { $_.Tag.Cle } | Select-Object -Unique) }
+    if (-not $ici.Count) {
+      $question = (T "Aucun réglage sélectionné sur cette page. Voir les {0} réglage(s) de {1} ?") -f $ailleurs.Count, ($autres -join ", ")
+      if (-not ($TestAuto -or $env:LK_TEST) -and (Boite $question "YesNo" "Question") -ne "Yes") { return }
+    } else {
+      $msgP = (T "APPLIQUER prend en compte les cases cochées de TOUTES les pages.") + "`n`n" +
+        ((T "Sur cette page (« {0} ») : {1} élément(s).") -f $nomP, $ici.Count) + "`n" +
+        ((T "Sur d'autres pages ({0}) : {1} élément(s).") -f ($autres -join ", "), $ailleurs.Count) + "`n`n" +
+        (T "Oui = tout appliquer") + "`n" + (T "Non = seulement cette page") + "`n" + (T "Annuler = ne rien faire")
+      $rep = if ($TestAuto -or $env:LK_TEST) { if ($env:LK_APPLIQUER -eq "page") { "No" } else { "Yes" } } else { "$(Boite $msgP "YesNoCancel" "Question")" }
+      if ($env:LK_TEST) { Log "[Test] Choix APPLIQUER : $rep ($($ici.Count) ici, $($ailleurs.Count) ailleurs)" }
+      if ($rep -eq "Cancel") { return }
+      if ($rep -eq "No") { $r = Construire-Plan @($ici | ForEach-Object { $_.Tag.Cle } | Select-Object -Unique) }
+    }
   }
-  if (Confirmer-Plan $r) { Lancer-Plan $r.Plan -Resume $r.Liste }
-})
+  if (Confirmer-Plan $r (T "Réglages sélectionnés")) { Lancer-Plan $r.Plan -Resume $r.Liste }
+}
+$bAppliquer.Add_Click({ Appliquer-Selection })
 # v5.16 : bouton « Nettoyer » de la page Nettoyage (le même travail que la case, tout de suite)
 function Nettoyer-CachesMaintenant {
   if ($script:enCours) { [void](Boite (T "Attends la fin de l'opération en cours.")); return }
@@ -4211,14 +5025,16 @@ function Nettoyer-CachesMaintenant {
   $ok = if ($TestAuto -or $env:LK_TEST) { $true } else { (Boite $msg "YesNo" "Question") -eq "Yes" }
   if (-not $ok) { return }
   $et = EtapeScript "Nettoyage des caches shaders et miniatures" "Optimisation-PC.ps1" "-NonInteractif -SansPointRestauration -CachesShaders"
-  Lancer-Plan @($et) -SansPoint -Resume @("Nettoyage des caches shaders et miniatures") -Titre (T "Nettoyage des caches shaders et miniatures")
+  Lancer-Plan @($et) -SansPoint -SansRedemarrage -Resume @("Nettoyage des caches shaders et miniatures")
 }
-function Lancer-Plan($plan, [switch]$Ici, $Resume = $null, $Titre = "", [switch]$SansPoint) {
+function Lancer-Plan($plan, [switch]$Ici, $Resume = $null, $Titre = "", [switch]$SansPoint, [switch]$SansRedemarrage) {
+  if ($VerifierInterface) { return }
   if ((Session-Active) -and -not $TestAuto) { [void](Boite (T "Une session de jeu est en cours : termine-la d'abord (Performance > Session de jeu), elle a fermé des applis et peut avoir changé le plan d'alimentation.")); return }
   $script:sansPoint = [bool]$SansPoint
+  $script:sansRedemarrage = [bool]$SansRedemarrage
   $script:enCours = $true; $script:plan = @($plan); $script:nbEtapes = $script:plan.Count; $script:idx = -1; $script:estRestauration = $false
   $script:resume = @($Resume | Where-Object { $_ }); $script:titreResume = $Titre; $script:nbErreurs = 0; $script:etapesErreur = @(); $script:debut = Get-Date
-  $script:pointOk = $false; $script:pointReutilise = $false; $script:arrete = $false
+  $script:pointOk = $false; $script:pointReutilise = $false; $script:arrete = $false; $script:raisonArret = ""
   $tCacheProg.Stop(); $hero.SetProg(0); try { $orb.SetProgress(0) } catch {}
   foreach ($e in $script:plan) { if ("$($e.Args)" -match '-Restaurer') { $script:estRestauration = $true } }
   foreach ($sw in $toggles) { $sw.Enabled = $false }
@@ -4249,9 +5065,10 @@ function Appliquer-Theme([bool]$clair) {
     elseif ($c -is [LkSection]) { $c.Line = M $c.Line; $c.BackColor = M $c.BackColor; $c.Invalidate() }
     elseif ($c -is [LkToggle]) { $c.OffColor = M $c.OffColor; $c.Invalidate() }
     elseif ($c -is [LkBar]) { $c.Track = M $c.Track; $c.Invalidate() }
-    elseif ($c -is [LkButton]) { $c.Fill = M $c.Fill; $c.HoverFill = M $c.HoverFill; $c.ForeColor = M $c.ForeColor; $c.Invalidate() }
+    elseif ($c -is [LkButton]) { $c.Fill = M $c.Fill; $c.HoverFill = M $c.HoverFill; $c.ForeColor = M $c.ForeColor; $c.Border = M $c.Border; $c.Invalidate() }
     elseif ($c -is [LkIndicator]) { $c.Fill = M $c.Fill; $c.Invalidate() }
     elseif ($c -is [LkNav]) { $c.HoverFill = M $c.HoverFill; $c.ActiveFill = M $c.ActiveFill; $c.ActiveFore = M $c.ActiveFore; $c.Invalidate() }
+    elseif ($c -is [LkSearchResult]) { $c.Accent = M $c.Accent; $c.Secondary = M $c.Secondary; $c.SelectedFill = M $c.SelectedFill; $c.SelectedBorder = M $c.SelectedBorder; $c.Invalidate() }
     else {
       if ($c -is [LkScroll]) { $c.Thumb = M $c.Thumb }
       if ($c -is [LkIcon]) { $c.Chip = M $c.Chip }
@@ -4263,8 +5080,9 @@ function Appliquer-Theme([bool]$clair) {
   $bMini.Tag = M $bMini.Tag
   $script:themeClair = $clair
   Charger-Palette $clair
+  if ($script:fragmentsTitreAccueil) { Maj-TitreAccueil $script:fragmentsTitreAccueil[0] $script:fragmentsTitreAccueil[1] }
   [LkCard]::BordDefaut = $cBord; [LkCard]::BordSurvolDefaut = $cBordSurvol
-  Remplir-Bios
+  $pages["bios"].Construite = $false
   try { [void][LkNative]::SetWindowTheme($log.Handle, $(if ($clair) { "Explorer" } else { "DarkMode_Explorer" }), $null) } catch {}
   [LkBadge]::Light = $clair
   if ($script:pageActive) { Afficher $script:pageActive -Forcer }
@@ -4288,7 +5106,12 @@ function Changer-Langue($lg) {
 # ===================== TOUT ANNULER =====================
 function Tout-Annuler {
   if ($script:enCours) { [void](Boite (T "Attends la fin de l'opération en cours.")); return }
-  $liste = @(Resume-Sauvegarde)
+  try { $liste = @(Resume-Sauvegarde) }
+  catch {
+    $detailSauvegarde = $_.Exception.Message
+    Signaler-EchecSauvegarde "Tout annuler" $detailSauvegarde
+    return
+  }
   if (-not $liste.Count) { [void](Boite (T "Rien à annuler : aucun réglage n'a encore été modifié par LuKZyR Optimisation (ou tout a déjà été restauré).")); return }
   $aff = @($liste | Select-Object -First 22)
   $msg = (T "Ces réglages vont retrouver leur valeur d'origine :") + "`n`n - " + ($aff -join "`n - ")
@@ -4373,6 +5196,7 @@ $codeReseauMaj = {
     if ($nd -gt $nl) { return "dispo" }
     if ($nd -lt $nl) { return "ajour" }
     if ($betaL -and -not (Beta $vd)) { return "dispo" }          # 0.1 finale > 0.1 bêta
+    if (-not $betaL -and (Beta $vd)) { return "ajour" }
     # v5.7 : même version publique (v0.1 bêta pour tous les builds) : on compare le build interne (5.6, 5.7...)
     $bD = Num $bd; $bL = Num $bl
     if ($bD -and $bL -and $bD -gt $bL) { return "dispo" }
@@ -4430,7 +5254,7 @@ function Telecharger-MiseAJour {
   } catch { $etatMaj.Statut = "erreur"; $etatMaj.Erreur = $_.Exception.Message; Maj-AffichageMaj; return }
   $blocT = [scriptblock]::Create($codeReseauMaj.ToString() + "`n" + {
     $url, $dest, $sha = $args
-    $tmp = "$dest.part"
+    $tmp = "$dest.$([guid]::NewGuid().ToString('N')).part"
     try {
       $rq = [Net.HttpWebRequest]::Create($url); $rq.Timeout = 15000; $rq.ReadWriteTimeout = 30000; $rq.UserAgent = "LuKZyR-Optimisation"
       try { $rq.Proxy = [Net.WebRequest]::GetSystemWebProxy(); $rq.Proxy.Credentials = [Net.CredentialCache]::DefaultCredentials } catch {}
@@ -4444,7 +5268,11 @@ function Telecharger-MiseAJour {
         $h = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLower()
         if ($h -ne $sha) { Remove-Item -LiteralPath $tmp -Force; throw "empreinte SHA-256 différente : fichier supprimé" }
       }
-      Move-Item -LiteralPath $tmp -Destination $dest -Force
+      Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+      $zip = [IO.Compression.ZipFile]::OpenRead($tmp)
+      try { if (-not $zip.Entries.Count) { throw "archive ZIP vide" } } finally { $zip.Dispose() }
+      # File.Move signale l'échec et préserve un fichier déjà présent sur le Bureau.
+      [IO.File]::Move($tmp, $dest)
       $etat.Statut = "telecharge"
     } catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; $etat.Statut = "erreur"; $etat.Erreur = "téléchargement : " + (Raison $_.Exception) }
   }.ToString())
@@ -4512,108 +5340,228 @@ function Maj-AffichageMaj {
 }
 $tMaj = New-Object Windows.Forms.Timer; $tMaj.Interval = 1000; $tMaj.Add_Tick({ Maj-AffichageMaj })
 
-# ===================== RECHERCHE D'UN RÉGLAGE (v5.1) =====================
-# Champ en haut à droite des pages de section (Ctrl+F) : cherche dans les titres et descriptions
-# de tous les réglages et dans les noms de pages ; Entrée ou clic = aller au réglage (il clignote).
+# ===================== RECHERCHE =====================
 function Sans-Accents($t) {
-  $n = "$t".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD)
+  $n = "$t".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD).Replace([char]0x2019, [char]0x27)
   return (-join ($n.ToCharArray() | Where-Object { [Globalization.CharUnicodeInfo]::GetUnicodeCategory($_) -ne "NonSpacingMark" }))
 }
-$rech = New-Object LkCard; $rech.Fill = $cCarte; $rech.HoverFill = $cCarteSurvol; $rech.Radius = S 10; $rech.Location = Pt 16 72; $rech.Size = Sz 200 36
-$nav.Controls.Add($rech)   # v5.8 : dans la barre latérale, toujours visible
-$rIc = Icone $rech "search" 9 0 24 36 16 $cGris $cCarte
-$tbRech = New-Object Windows.Forms.TextBox; $tbRech.BorderStyle = "None"; $tbRech.BackColor = $cCarte; $tbRech.ForeColor = $cBlanc; $tbRech.Font = Police 12.5
-$tbRech.Location = Pt 36 9; $tbRech.Size = Sz 156 20
+$rech = New-Object LkCard; $rech.Fill = $cCarte; $rech.Radius = S 11; $rech.Location = Pt 12 72; $rech.Size = Sz 208 42
+$nav.Controls.Add($rech)
+$rIc = Icone $rech "search" 7 6 29 30 17 $cGris $cCarte
+$tbRech = New-Object LkSearchBox; $tbRech.BorderStyle = "None"; $tbRech.BackColor = $cCarte; $tbRech.ForeColor = $cBlanc; $tbRech.Font = Police 13
+$tbRech.Location = Pt 39 12; $tbRech.Size = Sz 109 22; $tbRech.MaxLength = 128
+$tbRech.Prompt = T "Rechercher"
+$tbRech.AccessibleName = T "Rechercher un réglage (Ctrl+F)"
 $rech.Controls.Add($tbRech)
-$rPh = Lbl $rech "Rechercher (Ctrl+F)" 36 0 158 36 (Police 12) $cGris2 $cCarte; $rPh.TextAlign = "MiddleLeft"; $rPh.Cursor = "IBeam"
-$rPh.Add_Click({ $tbRech.Focus() }); $rIc.Add_Click({ $tbRech.Focus() })
-$rPh.BringToFront()
-$script:listeRech = New-Object LkCard; $script:listeRech.Fill = $cCarteSurvol; $script:listeRech.Radius = S 10; $script:listeRech.Location = Pt 12 16; $script:listeRech.Size = Sz 268 40; $script:listeRech.Visible = $false
+$rCle = Bouton $rech "Ctrl+F" 152 9 48 24
+$rCle.Font = Police 10.5 "Bold"; $rCle.Radius = S 6; $rCle.ForeColor = $cGris; $rCle.TabStop = $false
+$rCle.Border = $cBord
+foreach ($el in $rech, $rIc, $rCle) { $el.Add_Click({ Ouvrir-Recherche }) }
+$bEffRech = Bouton $rech "" 163 7 33 28
+$bEffRech.Icon = "x"; $bEffRech.Radius = S 7; $bEffRech.Visible = $false; $bEffRech.TabStop = $false
+$bEffRech.AccessibleName = T "Effacer la recherche"
+$bEffRech.Add_Click({ $tbRech.Clear(); $tbRech.Focus() })
+
+$script:listeRech = New-Object LkCard; $script:listeRech.Fill = $cCarte
+$script:listeRech.Radius = S 14; $script:listeRech.Location = Pt 12 16; $script:listeRech.Size = Sz 470 80
+$script:listeRech.Border = $cBordSurvol; $script:listeRech.Visible = $false
 $main.Controls.Add($script:listeRech)
-$script:resultats = @()
+$script:resultats = @(); $script:lignesRecherche = @(); $script:selectionRech = -1; $script:requeteRech = $null
 function Page-De($ctrl) {
-  $map = @{}; foreach ($k in $pages.Keys) { $pn = $pages[$k].Panel; $map[$pn] = $k; if ($pn -is [LkScroll]) { $map[$pn.Content] = $k } }
-  $c = $ctrl; while ($c) { if ($map.ContainsKey($c)) { return $map[$c] }; $c = $c.Parent }
+  $c = $ctrl
+  while ($c) {
+    if ($script:pageParPanneau.ContainsKey($c)) { return $script:pageParPanneau[$c] }
+    $c = $c.Parent
+  }
   return $null
 }
+function Fil-Recherche($page) {
+  $nom = if ($nomsSousPages[$page]) { T $nomsSousPages[$page] } else { T $pages[$page].Titre }
+  if ($groupeDe -and $groupeDe[$page] -and $nomsSousPages[$page]) {
+    $groupe = T $groupes[$groupeDe[$page]].Nom
+    return "$groupe › $nom"
+  }
+  return $nom
+}
 function Index-Recherche {
-  $l = @()
+  $l = New-Object 'System.Collections.Generic.List[hashtable]'
   foreach ($k in $pages.Keys) {
     if ($k -eq "accueil") { continue }
-    $nomP = if ($nomsSousPages[$k]) { T $nomsSousPages[$k] } else { T $pages[$k].Titre }
-    $l += @{ Texte = $nomP; Info = (T "Page"); Cle = (Sans-Accents "$nomP $(T $pages[$k].Sous)"); Page = $k; Ctrl = $null }
+    $nomP = T $pages[$k].Titre
+    $titre = Sans-Accents $nomP
+    $fil = Fil-Recherche $k
+    $l.Add(@{ Texte = $nomP; Info = $fil; Titre = $titre; Cle = "$titre $(Sans-Accents $fil) $(Sans-Accents (T $pages[$k].Sous))"; Page = $k; Ctrl = $null })
   }
   foreach ($sw in $toggles) {
+    if ($sw.IsDisposed) { continue }
     $pg = Page-De $sw; if (-not $pg) { continue }
-    $nomP = if ($nomsSousPages[$pg]) { T $nomsSousPages[$pg] } else { T $pages[$pg].Titre }
-    $l += @{ Texte = (T $sw.Tag.Titre); Info = $nomP; Cle = (Sans-Accents "$(T $sw.Tag.Titre) $(T $sw.Tag.Desc)"); Page = $pg; Ctrl = $sw }
+    $fil = Fil-Recherche $pg
+    $texte = T $sw.Tag.Titre
+    $titre = Sans-Accents $texte
+    $l.Add(@{ Texte = $texte; Info = $fil; Titre = $titre; Cle = "$titre $(Sans-Accents $fil) $(Sans-Accents (T $sw.Tag.Desc))"; Page = $pg; Ctrl = $sw })
+  }
+  foreach ($action in $oRap, $oCleanmgr, $oAnnuler, $oBug, $oTheme, $oLangue, $oAnim, $oRed, $oLis, $oMaj, $oInfo) {
+    if (-not $action -or $action.Titre.IsDisposed) { continue }
+    $pg = Page-De $action.Titre; if (-not $pg) { continue }
+    $fil = Fil-Recherche $pg
+    $texte = $action.Titre.Text; $titre = Sans-Accents $texte
+    $l.Add(@{ Texte = $texte; Info = $fil; Titre = $titre; Cle = "$titre $(Sans-Accents $fil) $(Sans-Accents $action.Desc.Text)"; Page = $pg; Ctrl = $action.Titre })
   }
   return $l
 }
-function Chercher($texte) {
-  $lr = $script:listeRech; Vider $lr; $script:resultats = @()
-  $q = (Sans-Accents $texte).Trim()
-  if ($q.Length -lt 2) { $lr.Visible = $false; return }
-  if (-not $script:index) { $script:index = Index-Recherche }
-  $mots = $q -split '\s+'
-  $tr = @($script:index | Where-Object { $e = $_; -not @($mots | Where-Object { $e.Cle -notlike "*$_*" }).Count })
-  # Titres qui commencent par la recherche en premier
-  # (toujours un tableau : avec 1 seul résultat, PowerShell rendrait la table elle-même)
-  $tr = @(@($tr | Sort-Object { if ((Sans-Accents $_.Texte).StartsWith($q)) { 0 } else { 1 } }, { if ($_.Ctrl) { 0 } else { 1 } }) | Select-Object -First 7)
-  $script:resultats = $tr
-  $y = 4
-  if (-not $tr.Count) { [void](Lbl $lr "Aucun réglage trouvé." 12 $y 244 32 (Police 12) $cGris $cCarteSurvol); $y += 34 }
-  for ($i = 0; $i -lt $tr.Count; $i++) {
-    $e = $tr[$i]
-    $row = New-Object LkCard; $row.Fill = $cCarteSurvol; $row.HoverFill = $cNavActif; $row.Radius = S 8; $row.Location = Pt 4 $y; $row.Size = Sz 260 42; $row.Cursor = "Hand"; $row.Tag = $i
-    $t1 = Lbl $row $e.Texte 10 4 240 19 (Police 12.5 "Bold") $cBlanc $cCarteSurvol
-    $t2 = Lbl $row $e.Info 10 22 240 16 (Police 10.5) $cGris $cCarteSurvol
-    foreach ($el in $row, $t1, $t2) { $el.Cursor = "Hand"; $el.Tag = $i; $el.Add_Click({ Aller-A $script:resultats[[int]$this.Tag] }); Survol-Carte $el }
-    $lr.Controls.Add($row); $y += 44
+function Correspond-Recherche([string]$cle, [string[]]$mots) {
+  foreach ($mot in $mots) {
+    if ($cle.IndexOf($mot, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
   }
-  $lr.Height = S ($y + 4); $lr.Visible = $true; $lr.BringToFront()
+  return $true
+}
+function Classer-Recherche($entrees, [string]$q) {
+  if ($q.Length -lt 2) { return }
+  $mots = $q -split '\s+'
+  $entrees | Where-Object { Correspond-Recherche $_.Cle $mots } | Sort-Object @{
+    Expression = {
+      if ($_.Titre -eq $q) { 0 }
+      elseif ($_.Titre.StartsWith($q, [StringComparison]::Ordinal)) { 1 }
+      elseif (Correspond-Recherche $_.Titre $mots) { 2 }
+      else { 3 }
+    }
+  }, @{ Expression = { if ($_.Ctrl) { 0 } else { 1 } } }, Titre
+}
+function Fermer-Recherche {
+  $tRecherche.Stop()
+  $script:listeRech.Visible = $false
+}
+function Maj-ChampRecherche {
+  $vide = $tbRech.Text.Length -eq 0
+  $rCle.Visible = $vide
+  $bEffRech.Visible = -not $vide
+  $tbRech.Width = S $(if ($vide) { 109 } else { 121 })
+  $rech.Border = if ($tbRech.Focused) { $cAccentClair } else { [Drawing.Color]::Empty }
+  $rIc.ForeColor = if ($tbRech.Focused) { $cAccentClair } else { $cGris }
+  $rech.Invalidate()
+}
+function Ouvrir-Recherche {
+  [void]$tbRech.Focus(); $tbRech.SelectAll()
+  if ($tbRech.Text.Trim().Length -ge 2 -and -not $script:listeRech.Visible) { Chercher $tbRech.Text }
+}
+function Selection-Recherche([int]$index, [switch]$Annoncer) {
+  if (-not $script:lignesRecherche.Count) { return }
+  $index = [Math]::Max(0, [Math]::Min($script:lignesRecherche.Count - 1, $index))
+  if ($script:selectionRech -ge 0) { $script:lignesRecherche[$script:selectionRech].Selected = $false }
+  $script:selectionRech = $index
+  $ligne = $script:lignesRecherche[$index]
+  $ligne.Selected = $true
+  if ($Annoncer) { $tbRech.AccessibleDescription = $ligne.AccessibleName }
+}
+function Chercher($texte) {
+  $tRecherche.Stop()
+  $script:requeteRech = $texte
+  $lr = $script:listeRech
+  $script:resultats = @(); $script:lignesRecherche = @(); $script:selectionRech = -1
+  $q = ((Sans-Accents $texte).Trim() -replace '\s+', ' ')
+  if ($q.Length -lt 2) { $lr.Visible = $false; Vider $lr; $tbRech.AccessibleDescription = ""; return }
+  if ($null -eq $script:index) { $script:index = @(Index-Recherche) }
+  $tr = @(Classer-Recherche $script:index $q)
+  $script:resultats = @($tr | Select-Object -First 7)
+  Vider $lr
+  [void](Lbl $lr "Résultats" 16 12 230 21 (Police 15 "Bold") $cBlanc $cCarte)
+  $format = if ($tr.Count -eq 1) { T "{0} résultat" }
+    elseif ($tr.Count -gt $script:resultats.Count) { T "{0} sur {1} résultats" }
+    else { T "{0} résultats" }
+  $total = if ($tr.Count -gt $script:resultats.Count) { $format -f $script:resultats.Count, $tr.Count } else { $format -f $tr.Count }
+  $lTotal = Lbl $lr $total 248 12 204 21 (Police 11.5) $cGris $cCarte; $lTotal.TextAlign = "MiddleRight"
+  $y = 40
+  $lignes = New-Object 'System.Collections.Generic.List[LkSearchResult]'
+  for ($i = 0; $i -lt $script:resultats.Count; $i++) {
+    $e = $script:resultats[$i]
+    $row = New-Object LkSearchResult; $row.Location = Pt 8 $y; $row.Size = Sz 454 48
+    $row.Text = $e.Texte; $row.Detail = $e.Info; $row.Tag = $i; $row.TabStop = $false
+    $row.Icon = if ($e.Ctrl) { "sliders" } else { "file-text" }
+    $row.Font = Police 13.5 "Bold"; $row.DetailFont = Police 11.5; $row.ForeColor = $cBlanc
+    $row.Accent = $cAccentClair; $row.Secondary = $cGris; $row.SelectedFill = $cNavActif; $row.SelectedBorder = $cBordSurvol
+    $row.AccessibleName = "$($e.Texte) · $($e.Info)"
+    $row.Add_MouseEnter({ Selection-Recherche ([int]$this.Tag) })
+    $row.Add_Click({ Aller-A $script:resultats[[int]$this.Tag] })
+    $lr.Controls.Add($row); $lignes.Add($row); $y += 50
+  }
+  $script:lignesRecherche = $lignes.ToArray()
+  if ($script:resultats.Count) {
+    Selection-Recherche 0 -Annoncer
+    [void](Lbl $lr "↑ ↓ Naviguer    Entrée Ouvrir    Échap Fermer" 17 ($y + 4) 430 21 (Police 11) $cGris $cCarte)
+    $y += 33
+  } else {
+    $tbRech.AccessibleDescription = T "Aucun réglage trouvé."
+    [void](Lbl $lr "Aucun réglage trouvé." 16 $y 422 30 (Police 13) $cGris $cCarte)
+    $y += 40
+  }
+  $lr.Height = S $y; $lr.Visible = $true; $lr.BringToFront()
+}
+function Restaurer-CarteRecherche {
+  $tFlash.Stop()
+  if ($script:carteFlash -and -not $script:carteFlash.IsDisposed) { $script:carteFlash.SetFill($cCarte) }
+  $script:carteFlash = $null
 }
 function Aller-A($e) {
   if (-not $e) { return }
-  $script:listeRech.Visible = $false; $tbRech.Text = ""
+  if ($e.Ctrl -and $e.Ctrl.IsDisposed) { $script:index = $null; Chercher $tbRech.Text; return }
+  Restaurer-CarteRecherche
+  Fermer-Recherche
+  $tbRech.Clear()
   Afficher $e.Page
-  [LkFade]::StopAll()   # v5.7 : on va défiler jusqu'au réglage : pas d'instantané de l'ancienne position
-  if ($e.Ctrl) {
+  if ($e.Ctrl -and -not $e.Ctrl.IsDisposed) {
     $carte = $e.Ctrl.Parent; $panneau = $pages[$e.Page].Panel
     if ($panneau -is [LkScroll]) { $panneau.ScrollTo([math]::Max(0, $carte.Top - (S 36))) }
-    $carte.SetFill($cNavActif); $script:carteFlash = $carte; $tFlash.Stop(); $tFlash.Start()
+    $carte.SetFill($cNavActif); $script:carteFlash = $carte; $tFlash.Start()
   }
   Log ((T "Recherche : aller à") + " « $($e.Texte) » ($($e.Info))")
 }
 $tFlash = New-Object Windows.Forms.Timer; $tFlash.Interval = 1400
-$tFlash.Add_Tick({ $tFlash.Stop(); if ($script:carteFlash) { $script:carteFlash.SetFill($cCarte); $script:carteFlash = $null } })
-$tbRech.Add_TextChanged({ $rPh.Visible = ($tbRech.Text.Length -eq 0); Chercher $tbRech.Text })
-$tbRech.Add_KeyDown({
-  if ($_.KeyCode -eq "Enter") { $_.SuppressKeyPress = $true; if ($script:resultats.Count) { Aller-A $script:resultats[0] } }
-  elseif ($_.KeyCode -eq "Escape") { $_.SuppressKeyPress = $true; $tbRech.Text = ""; $script:listeRech.Visible = $false }
+$tFlash.Add_Tick({ Restaurer-CarteRecherche })
+$tRecherche = New-Object Windows.Forms.Timer; $tRecherche.Interval = 90
+$tRecherche.Add_Tick({ $tRecherche.Stop(); if ($tbRech.Focused) { Chercher $tbRech.Text } })
+$tCacheRech = New-Object Windows.Forms.Timer; $tCacheRech.Interval = 170
+$tCacheRech.Add_Tick({ $tCacheRech.Stop(); if (-not ($tbRech.Focused -or $script:listeRech.ContainsFocus)) { Fermer-Recherche } })
+$tbRech.Add_TextChanged({
+  Maj-ChampRecherche
+  $tRecherche.Stop()
+  if ($tbRech.Text.Trim().Length -lt 2) { Chercher $tbRech.Text }
+  else { $tRecherche.Start() }
 })
-$tbRech.Add_LostFocus({ $tCacheRech.Stop(); $tCacheRech.Start() })
-$tCacheRech = New-Object Windows.Forms.Timer; $tCacheRech.Interval = 250
-$tCacheRech.Add_Tick({ $tCacheRech.Stop(); if (-not $tbRech.Focused) { $script:listeRech.Visible = $false } })
+$tbRech.Add_GotFocus({
+  $tCacheRech.Stop(); Maj-ChampRecherche
+  if ($tbRech.Text.Trim().Length -ge 2) { Chercher $tbRech.Text }
+})
+$tbRech.Add_LostFocus({ Maj-ChampRecherche; $tCacheRech.Stop(); $tCacheRech.Start() })
+$tbRech.Add_KeyDown({
+  param($sender, $e)
+  $touche = $e.KeyCode
+  if ($touche -eq [Windows.Forms.Keys]::Escape) { $e.SuppressKeyPress = $true; $tbRech.Clear(); Fermer-Recherche; return }
+  if ($touche -notin @([Windows.Forms.Keys]::Up, [Windows.Forms.Keys]::Down, [Windows.Forms.Keys]::Enter)) { return }
+  $e.SuppressKeyPress = $true
+  if ($script:requeteRech -cne $tbRech.Text -or $null -eq $script:index -or -not $script:listeRech.Visible) { Chercher $tbRech.Text }
+  if ($touche -eq [Windows.Forms.Keys]::Enter) {
+    if ($script:selectionRech -ge 0) { Aller-A $script:resultats[$script:selectionRech] }
+  } elseif ($touche -eq [Windows.Forms.Keys]::Up) { Selection-Recherche ($script:selectionRech - 1) -Annoncer }
+  else { Selection-Recherche ($script:selectionRech + 1) -Annoncer }
+})
 $f.Add_KeyDown({
-  if ($_.Control -and $_.KeyCode -eq "F") {
-    $_.SuppressKeyPress = $true
-    $tbRech.Focus(); $tbRech.SelectAll()
+  if ($_.Control -and $_.KeyCode -eq "F") { $_.SuppressKeyPress = $true; Ouvrir-Recherche }
+  elseif ($_.KeyCode -eq "Escape" -and $script:listeRech.ContainsFocus) {
+    $_.SuppressKeyPress = $true; $tbRech.Clear(); Fermer-Recherche; [void]$tbRech.Focus()
   }
 })
 
 # ===================== DÉMARRAGE =====================
 Etape-Chargement 95 99 "Finitions..."
-foreach ($k in @($pages.Keys)) { $p = $pages[$k].Panel; if ($p -is [LkScroll]) { $p.Recalc() } }
-$f.Add_Shown({ foreach ($k in @($pages.Keys)) { $p = $pages[$k].Panel; if ($p -is [LkScroll]) { $p.Recalc() } }; MajStats })
+# LkScroll ajuste la page quand elle devient visible. Les pages cachées attendent leur première ouverture.
 $f.Add_FormClosing({
   if ([LkAnim]::Closing) { return }   # 2e passage, après le fondu
-  if ((Session-Active) -and -not $TestAuto -and -not $env:LK_TEST) {
+  if ((Session-Active) -and -not $TestAuto -and -not $env:LK_TEST -and -not $VerifierInterface) {
     $rs = Boite ((T "Une session de jeu est en cours.") + "`n`n" + (T "La terminer maintenant (relancer les applis fermées, remettre le plan d'alimentation) ?") + "`n`n" + (T "Non = la garder : elle sera proposée au prochain lancement.")) "YesNoCancel" "Question"
     if ("$rs" -eq "Cancel") { $_.Cancel = $true; return }
     if ("$rs" -eq "Yes") { try { Terminer-Session } catch {} }
   }
-  if (-not $env:LK_TEST -and -not $TestAuto) {
+  if (-not $env:LK_TEST -and -not $TestAuto -and -not $VerifierInterface) {
     if ($script:pageActive) { Enregistrer-Pref "DernierePage" $script:pageActive }
     if ($f.WindowState -eq "Normal") { Enregistrer-Pref "FenetreX" "$($f.Left)"; Enregistrer-Pref "FenetreY" "$($f.Top)" }
   }
@@ -4622,23 +5570,31 @@ $f.Add_FormClosing({
   }
   # v5.6 : fermer l'appli arrête aussi le script en cours et ses processus enfants (winget, DISM, installeurs...)
   if ($script:proc) { $tMoteur.Stop(); Log "Fermeture : arrêt de l'étape en cours."; try { $script:proc.KillTree() } catch {}; $script:proc = $null; $script:enCours = $false }
-  # Fermeture en fondu (180 ms), puis vraie fermeture
-  if ([LkAnim]::On -and $_.CloseReason -eq "UserClosing") { $_.Cancel = $true; [LkAnim]::FadeClose($f, 180) }
+  # Fermeture en fondu court, puis vraie fermeture.
+  if ([LkAnim]::Boucles -and -not [LkAnim]::Pause -and $_.CloseReason -eq "UserClosing") { $_.Cancel = $true; [LkAnim]::FadeClose($f, 120) }
 })
-# Ouverture en fondu (250 ms)
-if ([LkAnim]::On) { $f.Opacity = 0 }
-$f.Add_Shown({ [LkAnim]::FadeIn($f, 250) })
-# v5.2 : l'écran de chargement termine sa barre et s'efface pendant que la fenêtre apparaît
-# v5.3 : + filet de sécurité : fermeture forcée 2 s après l'affichage, et à la fermeture de la fenêtre
-$tFinChg = New-Object Windows.Forms.Timer; $tFinChg.Interval = 3500
-$tFinChg.Add_Tick({ $tFinChg.Stop(); $tPretChg.Stop(); Fermer-Chargement })
-# l'écran ne s'efface qu'une fois la fenêtre entièrement opaque (fondu d'entrée fini) : pas de bureau entre les deux
-$tPretChg = New-Object Windows.Forms.Timer; $tPretChg.Interval = 40
-$tPretChg.Add_Tick({ if ($f.Opacity -ge 0.99) { $tPretChg.Stop(); $f.Update(); Pret-Chargement } })
-$f.Add_Shown({ $script:fenetreVue = $true; Fin-Chargement; $tFinChg.Start(); $tPretChg.Start(); $f.Activate()
+# Le rappel passe par la file WinForms pour laisser les autres gestionnaires Shown se terminer.
+if ([LkAnim]::On -and -not [LkAnim]::Reduit) { $f.Opacity = 0.86 }
+$tRelaiFenetre = New-Object Windows.Forms.Timer; $tRelaiFenetre.Interval = 3500
+function Confirmer-FenetrePrete {
+  $tRelaiFenetre.Stop()
+  if ($script:fenetrePrete -or $f.IsDisposed -or -not $f.Visible -or [LkAnim]::Closing) { return }
+  $f.Opacity = 1.0; $f.Refresh()
+  Pret-Chargement
+  $script:fenetrePrete = $true
+}
+$tRelaiFenetre.Add_Tick({ Confirmer-FenetrePrete })
+$f.Add_Shown({
+  $script:fenetreVue = $true
+  $f.Activate()
+  $tRelaiFenetre.Start()
+  [LkAnim]::FadeIn($f, 125, [Action]{ Confirmer-FenetrePrete })
+  foreach ($lecture in $lecturesDemarrage) {
+    if ($lecture.Stop) { Terminer-LectureMateriel $lecture }
+  }
   # v5.15 : temps de démarrage mesuré (journal), pour suivre les optimisations
   try { $script:msDemarrage = [int]((Get-Date) - [Diagnostics.Process]::GetCurrentProcess().StartTime).TotalMilliseconds; Log ("Fenêtre affichée {0:N1} s après le lancement (composants de l'interface : {1}, {2} ms)." -f ($script:msDemarrage / 1000), $script:sourceUi, $script:msCompil) } catch {} })
-$f.Add_FormClosed({ Fermer-Chargement })
+$f.Add_FormClosed({ $tRelaiFenetre.Dispose(); [LkMonitor]::Wanted = $false; $tStats.Dispose(); Fermer-Chargement })
 # v5.5 : fenêtre réduite ou inactive => pulsations en pause (reprennent au retour)
 $script:fActive = $true
 function Maj-PauseAnim { [LkAnim]::Pause = ($f.WindowState -eq "Minimized") -or -not $script:fActive }
@@ -4648,25 +5604,25 @@ $f.Add_Resize({ Maj-PauseAnim; try { Maj-Moniteur } catch {} })
 $tSessionRestee = New-Object Windows.Forms.Timer; $tSessionRestee.Interval = 1800
 $tSessionRestee.Add_Tick({
   $tSessionRestee.Stop()
-  if (-not (Session-Active) -or $TestAuto -or $env:LK_TEST) { return }
+  if (-not (Session-Active) -or $TestAuto -or $env:LK_TEST -or $VerifierInterface) { return }
   $e = Lire-Session
   $msg = (T "Une session de jeu n'a pas été terminée") + $(if ($e.Debut) { " (" + ((T "démarrée le {0}") -f ([datetime]"$($e.Debut)").ToString("dd/MM HH:mm")) + ")" } else { "" }) + ".`n`n" + (T "La terminer maintenant (relancer les applis fermées, remettre le plan d'alimentation) ?")
   if ((Boite $msg "YesNo" "Question") -eq "Yes") { Terminer-Session } else { Maj-Session }
 })
 $f.Add_Shown({ $tSessionRestee.Start(); try { Maj-Moniteur } catch {} })
 # Mise à jour : vérifiée 1,5 s après l'ouverture, en arrière-plan
-$f.Add_Shown({ $tMaj.Start(); Verifier-MiseAJour })
+$f.Add_Shown({ if (-not $VerifierInterface) { $tMaj.Start(); Verifier-MiseAJour } })
 # Alertes du Tableau de bord : lues juste après l'ouverture (sans retarder l'affichage)
 $tAlertes = New-Object Windows.Forms.Timer; $tAlertes.Interval = 400
 $tAlertes.Add_Tick({ $tAlertes.Stop(); try { Maj-Alertes } catch { Log "Alertes : $($_.Exception.Message)" }; try { Maj-Score } catch { Log "Score : $($_.Exception.Message)" } })
-$f.Add_Shown({ $tAlertes.Start() })
+$f.Add_Shown({ if (-not $VerifierInterface) { $tAlertes.Start() } })
 MajCompteur
 Log "LuKZyR Optimisation $(Version-Affichee) (build $VersionInterne) - matériel détecté : $(if ($cpuNom) { $cpuNom } else { 'CPU non détecté' }) / $(if ($gpuNom) { $gpuNom } else { if ($tousGpu.Count) { 'Carte d''affichage de base' } else { 'GPU non détecté' } })$(if ($script:virtuel) { ' (PC virtuel)' })$(if ($script:archiArm) { ' (ARM64)' })"
 Log ("Écran de chargement : " + $(if ($script:modeChargement) { $script:modeChargement } else { "aucun" }) + $(if ($script:erreurChargement) { " ($($script:erreurChargement))" } else { "" }))
 foreach ($x in $script:erreursDetection) { Log ("/!\ " + (T "Détection incomplète (l'appli reste utilisable)") + " - $x") }
 # v5.1 : rouvre la dernière page et à la même position (si elle est toujours sur un écran)
 $pageDepart = "accueil"
-if (-not $env:LK_TEST -and -not $TestAuto) {
+if (-not $env:LK_TEST -and -not $TestAuto -and -not $VerifierInterface) {
   $dp = "$($prefs.DernierePage)"; if ($dp -and $pages.Contains($dp)) { $pageDepart = $dp }
   try {
     $fx = [int]"$($prefs.FenetreX)"; $fy = [int]"$($prefs.FenetreY)"
@@ -4677,9 +5633,99 @@ if (-not $env:LK_TEST -and -not $TestAuto) {
   } catch {}
 }
 Afficher $pageDepart
-if ($TestAuto) {
-  $f.Add_Shown({ foreach ($sw in $toggles) { $sw.Checked = $true }; $bAppliquer.PerformClick() })
+if ($VerifierInterface) {
+  $script:codeVerification = 1
+  $dureeVerification = [Diagnostics.Stopwatch]::new()
+  $tVerification = New-Object Windows.Forms.Timer; $tVerification.Interval = 150
+  $tVerification.Add_Tick({
+    try {
+      if ($dureeVerification.Elapsed.TotalSeconds -ge 12) { throw "La fenêtre n'a pas confirmé son premier rendu." }
+      if (-not $script:fenetrePrete) { return }
+      if (-not $f.Visible -or $f.Opacity -lt 0.999) { throw "La fenêtre principale n'est pas lisible." }
+      $tVerification.Stop()
+      [LkAnim]::Reduit = $true
+      if ($script:sourceUi -ne "précompilé") { throw "La DLL d’interface livrée n’a pas été chargée." }
+      & (Join-Path $racine "tests/Tester-Rendu.ps1") -Recherche $tbRech -Loupe $rIc -Fermer $bFermer -Reduire $bMini -Theme $bTheme -Indication (T "Rechercher")
+      Maj-TitreAccueil "Ton PC peut " "aller plus vite"
+      if (-not $lEtat.Visible -or $lEtat.Text -match '\s{2,}' -or $lEtat.Text -cne $lEtat.AccessibleName -or (Largeur $lEtat.Text $lEtat.Font) -gt $lEtat.Width) { throw "Le titre de l’Accueil est mal disposé." }
+      $controle04 = Creer-FenetreApercu (T "Profil") @(
+        @{ Reglage = "Mode Jeu"; Groupe = "change" },
+        @{ Reglage = "Hibernation"; Groupe = "identique" },
+        @{ Reglage = "VBS"; Groupe = "inconnu" }
+      ) @("Avertissement de test")
+      try {
+        if ($controle04.Grille.Rows.Count -ne 1 -or $controle04.Grille.Columns.Count -ne 4 -or -not $controle04.Grille.ReadOnly) { throw "Le tableau de l’aperçu est incorrect." }
+        if ($controle04.LireAvertissements -or $controle04.Avertissements.Content.Controls.Count -ne 1) { throw "Un avertissement court ne doit pas nécessiter de défilement." }
+        if ($controle04.Profil.Bounds.IntersectsWith($controle04.Compteur.Bounds)) { throw "Compteur masqué par le titre." }
+        $controle04.Fenetre.Add_Shown({
+          $u = $this.Tag
+          try {
+            foreach ($i in 1,2,0) {
+              $u.Filtres[$i].PerformClick()
+              if ($u.Grille.Rows.Count -ne 1 -or $u.Grille.Rows[0].Cells[0].Value -ne $u.Lignes[$i].Reglage) { $u.ErreurFiltre = "Filtre $i incorrect."; break }
+            }
+          } catch { $u.ErreurFiltre = $_.Exception.Message } finally { $u.Annuler.PerformClick() }
+        })
+        if ($controle04.Fenetre.ShowDialog($f) -ne [Windows.Forms.DialogResult]::Cancel) { throw "L’aperçu n’a pas confirmé l’annulation du plan." }
+        if ($controle04.ErreurFiltre) { throw $controle04.ErreurFiltre }
+      } finally { $controle04.Fenetre.Dispose() }
+      if (-not $barreBas.Visible -or -not $bAnnulerBas.Visible -or -not $bAppliquer.Visible) { throw "Les actions du bas manquent sur l’Accueil." }
+      foreach ($carteRapide in $rapides.Values) { if ($carteRapide.Parent.Bottom -gt $barreBas.Top) { throw "La barre d’actions masque un raccourci de l’Accueil." } }
+      if ($pages["bios"].Construite -or $rtb.TextLength -or -not $tStats.Enabled) { throw "État initial du guide BIOS ou du suivi en direct incorrect." }
+      Afficher "bios"
+      if (-not $pages["bios"].Panel.Visible -or $rtb.TextLength -le 0 -or $tStats.Enabled) { throw "La première consultation du guide BIOS a échoué." }
+      Afficher-Groupe "performance"
+      if (-not $pages["perf"].Panel.Visible) { throw "Performance inaccessible." }
+      if ($script:lRedemarrageGPU.Text -cne (T "Redémarrage requis") -or -not $script:lRedemarrageGPU.Visible) { throw "Le statut de redémarrage GPU manque." }
+      if ($swHiber.Parent.Tag.Titre -ne "Hibernation" -or -not $script:lEtatHibernation.Visible) { throw "L’état d’hibernation est absent." }
+      Afficher "session"
+      if (-not $pages["session"].Panel.Visible) { throw "Session de jeu inaccessible." }
+      if (-not $energieConnue -and ($swSePlan.Enabled -or $swOpt["optim:Hibernation"].Enabled)) { throw "Un état de batterie inconnu a déverrouillé une option." }
+      Afficher "accueil"
+      Afficher-Groupe "performance"
+      if ($script:pageActive -ne "perf" -or -not $pages["perf"].Panel.Visible -or $pages["session"].Panel.Visible) { throw "Retour sur Performance incorrect." }
+
+      $pages["sante"].Construite = $true  # La réponse retardée est déclenchée ci-dessous.
+      Afficher "sante"
+      $poigneeSante = $pages["sante"].Panel.Handle
+      if (-not [LkNative]::IsWindowVisible($poigneeSante)) { throw "Santé inaccessible." }
+      Afficher-Groupe "performance"
+      Remplir-Sante $null
+      if ([LkNative]::IsWindowVisible($poigneeSante)) { throw "Le résultat tardif de Santé a rendu une page cachée visible." }
+      if (-not [LkNative]::IsWindowVisible($pages["perf"].Panel.Handle)) { throw "Le résultat tardif a caché Performance." }
+
+      $toucheFormulaire = $f.GetType().GetMethod("OnKeyDown", [Reflection.BindingFlags]"Instance,NonPublic")
+      [void]$toucheFormulaire.Invoke($f, @([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Control -bor [Windows.Forms.Keys]::F)))
+      if (-not $tbRech.Focused -or [LkTestChamp]::Indication($tbRech.Handle) -cne (T "Rechercher")) { throw "Ctrl+F n'a pas activé le champ avec son indication." }
+      $tbRech.Text = T "Masquer les fichiers récents"
+      Chercher $tbRech.Text
+      for ($i = 0; $i -lt $script:resultats.Count; $i++) {
+        if ($script:resultats[$i].Ctrl.Tag.Cle -eq "optim:ExplorateurRecents") { break }
+      }
+      if ($i -ge $script:resultats.Count) { throw "Le réglage Explorateur est absent de la recherche." }
+      Selection-Recherche $i
+      $declencher = $tbRech.GetType().GetMethod("OnKeyDown", [Reflection.BindingFlags]"Instance,NonPublic")
+      [void]$declencher.Invoke($tbRech, @([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Enter)))
+      if ($script:pageActive -ne "explorateur") { throw "Entrée n'ouvre pas la page du résultat." }
+      if ($tbRech.Text.Length -or [LkTestChamp]::Indication($tbRech.Handle) -cne (T "Rechercher")) { throw "Indication perdue après effacement de la recherche." }
+      Afficher "infos"
+      if (-not $pages["infos"].Panel.Visible -or -not $bRap.Enabled) { throw "Matériel ou Rapport système inaccessible." }
+
+      if ([LkSafe]::Erreurs -or [LkAnim]::Erreurs) { throw ("Rendu ou animation : " + [LkSafe]::Derniere + [LkAnim]::DerniereErreur) }
+      [Console]::WriteLine("PASS interface Windows, pictogrammes, champ de recherche, navigation, lecture tardive et mode réduit.")
+      $script:codeVerification = 0
+      $f.Close()
+    } catch {
+      [Console]::Error.WriteLine($_.ToString())
+      $tVerification.Stop(); $f.Close()
+    }
+  })
+  $f.Add_Shown({ $dureeVerification.Start(); $tVerification.Start() })
+  $f.Add_FormClosed({ $tVerification.Dispose() })
+} elseif ($TestAuto) {
+  $f.Add_Shown({ foreach ($sw in $toggles) { if ($sw.Tag.Cle -ne "logicielstiers") { $sw.Checked = $true } }; $bAppliquer.PerformClick() })
 }
 try { [void]$f.ShowDialog() } catch { if (-not $script:fenetreVue) { Plantage-Demarrage $_.Exception.Message } else { Noter-Plantage $_.Exception.Message } }
 Fermer-Chargement
+if ($VerifierInterface) { exit $script:codeVerification }
 exit 0

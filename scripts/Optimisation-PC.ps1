@@ -1,4 +1,4 @@
-param(
+﻿param(
   [switch]$NonInteractif, [switch]$SansPointRestauration,
   [switch]$Alimentation, [switch]$ModeJeu, [switch]$PlanifGPU, [switch]$PrioriteJeux, [switch]$Souris,
   [switch]$VBS, [switch]$TRIM, [switch]$NettoyageTemp, [switch]$Hibernation, [switch]$AssistantStockage,
@@ -6,7 +6,8 @@ param(
   [switch]$JeuxFenetres, [switch]$VRR, [switch]$EdgeArrierePlan, [switch]$DelaiDemarrage, [switch]$AppsArrierePlan,
   [switch]$WinSxS, [switch]$PlanEquilibre,
   [switch]$ModeAlimPerf, [switch]$GpuJeux, [switch]$OptimLecteurs,
-  [switch]$CachesShaders
+  [switch]$CachesShaders, [switch]$AnimationsFenetre, [switch]$AnimationsBarre,
+  [switch]$ExplorateurRecents, [switch]$ExplorateurFrequents
 )
 # Optimisation Windows 10/11 - générique (s'adapte au PC)
 # Sans paramètre : mode console interactif (tout, avec questions pour VBS et DISM/SFC).
@@ -29,25 +30,60 @@ function Ok($t) { Write-Host " - $t" -ForegroundColor Green }
 # v5.6 : chaque échec réel est compté ; code de sortie 1 s'il y en a eu au moins un
 $script:echecs = 0
 function Echec($t) { Write-Host " - ÉCHEC : $t" -ForegroundColor Red; $script:echecs++ }
-function reg { & reg.exe @args; if ($LASTEXITCODE -ne 0) { Echec "registre ($($args[1]) $($args[3]))" } }
-# PC portable = Windows le dit « mobile », ou une vraie batterie (pas un onduleur) dans un boîtier qui n'est pas un PC fixe
-# v5.14 : vraie batterie (pas un onduleur), même sur un PC qui ne se dit pas « portable »
-function A-Batterie { [bool]@(Get-CimInstance Win32_Battery | Where-Object { "$($_.Name) $($_.DeviceID)" -notmatch 'UPS|APC|Eaton|CyberPower|Back-?UPS|Onduleur|Smart-UPS' }).Count }
-function Est-Portable {
-  $type = 0; try { $type = [int](Get-CimInstance Win32_ComputerSystem).PCSystemType } catch {}
+function reg {
+  $global:LASTEXITCODE = 1
+  & reg.exe @args
+  if ($global:LASTEXITCODE -ne 0) { Echec "registre ($($args[1]) $($args[3]))" }
+}
+# Les onduleurs USB ne sont pas des batteries de PC. Une lecture refusée reste inconnue.
+function A-Batterie {
+  try {
+    [bool]@(Get-CimInstance Win32_Battery -ErrorAction Stop | Where-Object {
+      "$($_.Name) $($_.DeviceID)" -notmatch 'UPS|APC|Eaton|CyberPower|Back-?UPS|Onduleur|Smart-UPS'
+    }).Count
+  } catch { return $null }
+}
+function Est-Portable($batterie) {
+  $type = $null
+  try { $type = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).PCSystemType } catch {}
   if ($type -eq 2) { return $true }
-  $bat = @(Get-CimInstance Win32_Battery | Where-Object { "$($_.Name) $($_.DeviceID)" -notmatch 'UPS|APC|Eaton|CyberPower|Back-?UPS|Onduleur|Smart-UPS' })
-  if (-not $bat.Count) { return $false }
-  $ch = @((Get-CimInstance Win32_SystemEnclosure).ChassisTypes)
-  if (@($ch | Where-Object { $_ -in 3, 4, 5, 6, 7, 13, 15, 16, 24, 35 }).Count) { return $false }
-  return $true
+  if ($batterie) {
+    try {
+      $chassis = @((Get-CimInstance Win32_SystemEnclosure -ErrorAction Stop).ChassisTypes)
+      if (@($chassis | Where-Object { $_ -in 3, 4, 5, 6, 7, 13, 15, 16, 24, 35 }).Count) { return $false }
+    } catch {}
+    return $true
+  }
+  if ($null -eq $batterie -or $null -eq $type) { return $null }
+  return $false
+}
+
+function Dossier-Nettoyable($chemin) {
+  if (-not $chemin) { return $false }
+  try {
+    $dossier = Get-Item -LiteralPath $chemin -Force -ErrorAction Stop
+    if ($dossier -isnot [IO.DirectoryInfo] -or -not $dossier.Parent) { return $false }
+    for ($racine = $dossier; $racine; $racine = $racine.Parent) {
+      if ($racine.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    }
+    return $true
+  } catch { return $false }
+}
+
+function Dossiers-TemporairesWindows {
+  foreach ($nom in 'LocalApplicationData', 'Windows') {
+    $base = [Environment]::GetFolderPath([Environment+SpecialFolder]$nom)
+    if (-not $base) { continue }
+    $chemin = [IO.Path]::Combine($base, 'Temp')
+    if (Dossier-Nettoyable $chemin) { $chemin }
+  }
 }
 
 $reglages = "Alimentation","ModeJeu","PlanifGPU","PrioriteJeux","Souris","VBS","TRIM","NettoyageTemp","Hibernation","AssistantStockage","Transparence","OptimDistribution","Reparation",
-  "JeuxFenetres","VRR","EdgeArrierePlan","DelaiDemarrage","AppsArrierePlan","WinSxS","PlanEquilibre","ModeAlimPerf","GpuJeux","OptimLecteurs","CachesShaders"
+  "JeuxFenetres","VRR","EdgeArrierePlan","DelaiDemarrage","AppsArrierePlan","WinSxS","PlanEquilibre","ModeAlimPerf","GpuJeux","OptimLecteurs","CachesShaders","AnimationsFenetre","AnimationsBarre","ExplorateurRecents","ExplorateurFrequents"
 # Réglages jamais appliqués « par défaut » en mode console (réservés à un choix explicite)
 # v5.16 : CachesShaders aussi (cache : à demander explicitement)
-$optionnels = "VBS","Reparation","AppsArrierePlan","WinSxS","PlanEquilibre","ModeAlimPerf","GpuJeux","CachesShaders"
+$optionnels = "VBS","Reparation","AppsArrierePlan","WinSxS","PlanEquilibre","ModeAlimPerf","GpuJeux","CachesShaders","AnimationsFenetre","AnimationsBarre","ExplorateurRecents","ExplorateurFrequents"
 $tout = -not ($reglages | Where-Object { $PSBoundParameters.ContainsKey($_) })
 if ($tout -and -not $NonInteractif) {
   # Mode console : tout sauf VBS et réparation, qui sont demandés
@@ -59,17 +95,52 @@ if ($tout -and -not $NonInteractif) {
 if (-not $SansPointRestauration) {
   Etape "Point de restauration (pour pouvoir tout annuler)"
   # v5.6 : même script que l'interface (fréquence sauvegardée puis remise, résultat vérifié)
-  & (Join-Path $PSScriptRoot "Point-Restauration.ps1") -NonInteractif -Description "Avant optimisation PC"
+  $ancienEapPoint = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = "Stop"
+    $global:LASTEXITCODE = 1
+    & (Join-Path $PSScriptRoot "Point-Restauration.ps1") -NonInteractif -Description "Avant optimisation PC"
+    $codePoint = $global:LASTEXITCODE
+  } catch {
+    Write-Host "ÉCHEC : impossible de lancer le point de restauration ($($_.Exception.Message))." -ForegroundColor Red
+    $codePoint = 1
+  } finally { $ErrorActionPreference = $ancienEapPoint }
+  # Code 3 : la sauvegarde préalable est illisible ou impossible. Contrairement à un simple échec
+  # de création du point, continuer risquerait de modifier le PC sans sauvegarde exploitable.
+  if ($codePoint -eq 3) { Write-Host "Arrêt : la sauvegarde préalable a échoué, rien n'a été modifié." -ForegroundColor Red; exit 3 }
+  if ($codePoint -eq 4) { Write-Host "Arrêt : impossible de rétablir la fréquence des points de restauration." -ForegroundColor Red; exit 4 }
   # v5.14 : code 2 = un point récent (moins de 10 min) existait déjà et est réutilisé (dit clairement par le script)
-  if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) {
-    if ($NonInteractif) { Write-Host "Arrêt : pas de point de restauration, rien n'a été modifié." -ForegroundColor Red; exit 1 }
-    if ((Read-Host "Continuer SANS point de restauration ? (o/n)") -ne "o") { Write-Host "Arrêt : rien n'a été modifié."; exit 1 }
+  if ($codePoint -ne 0 -and $codePoint -ne 2) {
+    if ($NonInteractif) { Write-Host "Arrêt : pas de point de restauration, rien n'a été modifié." -ForegroundColor Red; exit 3 }
+    if ((Read-Host "Continuer SANS point de restauration ? (o/n)") -ne "o") { Write-Host "Arrêt : rien n'a été modifié."; exit 3 }
   }
+}
+
+# Avec -SansPointRestauration, l'interface a déjà préparé le point et la sauvegarde.
+if (-not $SansPointRestauration) {
+  $elementsSauvegarde = @($reglages | Where-Object { Get-Variable -Name $_ -ValueOnly } | ForEach-Object { "optim:$_" })
+  $ancienEapSauvegarde = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = "Stop"
+    $global:LASTEXITCODE = 0
+    & (Join-Path $PSScriptRoot "Sauvegarde-Reglages.ps1") -NonInteractif -Sauvegarder -Elements ($elementsSauvegarde -join ',')
+    if ($global:LASTEXITCODE -ne 0) { throw "Code de sauvegarde $global:LASTEXITCODE" }
+  } catch {
+    Write-Host "Arrêt : sauvegarde des réglages impossible ($($_.Exception.Message))." -ForegroundColor Red
+    exit 3
+  } finally { $ErrorActionPreference = $ancienEapSauvegarde }
+}
+
+if ($Alimentation -or $Hibernation) {
+  $presenceBatterie = A-Batterie
+  $pcPortable = Est-Portable $presenceBatterie
 }
 
 if ($Alimentation) {
   Etape "Plan d'alimentation"
-  if (Est-Portable) {
+  if ($null -eq $pcPortable) {
+    Echec "détection du PC portable indisponible : le plan d'alimentation est conservé."
+  } elseif ($pcPortable) {
     Write-Host " - PC portable détecté : plan d'alimentation laissé tel quel pour préserver la batterie." -ForegroundColor Yellow
   } else {
     # v5.5 : plan « Performances élevées » (gain faible, 0 à 2 % ; un peu plus de chaleur au repos).
@@ -107,17 +178,19 @@ if ($PlanEquilibre) {
 
 if ($ModeJeu) {
   Etape "Mode Jeu"
+  $avant = $script:echecs
   reg add "HKCU\Software\Microsoft\GameBar" /v AutoGameModeEnabled /t REG_DWORD /d 1 /f | Out-Null
   reg add "HKCU\Software\Microsoft\GameBar" /v AllowAutoGameMode /t REG_DWORD /d 1 /f | Out-Null
   reg add "HKCU\System\GameConfigStore" /v GameDVR_Enabled /t REG_DWORD /d 0 /f | Out-Null
   reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR" /v AppCaptureEnabled /t REG_DWORD /d 0 /f | Out-Null
-  Ok "Mode Jeu activé, enregistrement en arrière-plan coupé (la Game Bar reste disponible)."
+  if ($script:echecs -eq $avant) { Ok "Mode Jeu activé, enregistrement en arrière-plan coupé (la Game Bar reste disponible)." }
 }
 
 if ($PlanifGPU) {
   Etape "Planification GPU à accélération matérielle (HAGS)"
+  $avant = $script:echecs
   reg add "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v HwSchMode /t REG_DWORD /d 2 /f | Out-Null
-  Ok "HAGS activé (effectif après redémarrage, si la carte graphique le gère)."
+  if ($script:echecs -eq $avant) { Ok "HAGS activé (effectif après redémarrage, si la carte graphique le gère)." }
 }
 
 if ($PrioriteJeux) {
@@ -125,27 +198,30 @@ if ($PrioriteJeux) {
   $mm = "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile"
   # v5.14 : « GPU Priority » et « SFIO Priority » ne sont plus écrits : la documentation Microsoft (MMCSS) les donne
   # comme inutilisés. « Tout annuler » remet quand même ceux écrits par une ancienne version (toujours sauvegardés).
+  $avant = $script:echecs
   reg add $mm /v SystemResponsiveness /t REG_DWORD /d 10 /f | Out-Null
   reg add "$mm\Tasks\Games" /v Priority /t REG_DWORD /d 6 /f | Out-Null
   reg add "$mm\Tasks\Games" /v "Scheduling Category" /t REG_SZ /d High /f | Out-Null
-  Ok "Un peu moins de processeur réservé aux tâches de fond (effet faible, pas de gain d'images/s garanti)."
+  if ($script:echecs -eq $avant) { Ok "Un peu moins de processeur réservé aux tâches de fond (effet faible, pas de gain d'images/s garanti)." }
 }
 
 if ($Souris) {
   Etape "Souris sans accélération"
+  $avant = $script:echecs
   reg add "HKCU\Control Panel\Mouse" /v MouseSpeed /t REG_SZ /d 0 /f | Out-Null
   reg add "HKCU\Control Panel\Mouse" /v MouseThreshold1 /t REG_SZ /d 0 /f | Out-Null
   reg add "HKCU\Control Panel\Mouse" /v MouseThreshold2 /t REG_SZ /d 0 /f | Out-Null
-  Ok "Accélération de la souris désactivée (effectif à la prochaine session)."
+  if ($script:echecs -eq $avant) { Ok "Accélération de la souris désactivée (effectif à la prochaine session)." }
 }
 
 if ($VBS) {
   Etape "Intégrité de la mémoire / VBS"
+  $avant = $script:echecs
   reg add "HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" /v Enabled /t REG_DWORD /d 0 /f | Out-Null
   reg add "HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard" /v EnableVirtualizationBasedSecurity /t REG_DWORD /d 0 /f | Out-Null
   # v5.6 : texte honnête ; on ne touche PAS à l'hyperviseur (bcdedit) : VBS peut rester actif si l'intégrité
   # de la mémoire est gérée par Sécurité Windows, ou si Hyper-V / WSL2 / Sandbox l'utilisent.
-  Ok "Demande de désactivation de VBS / intégrité de la mémoire enregistrée (effectif après redémarrage)."
+  if ($script:echecs -eq $avant) { Ok "Demande de désactivation de VBS / intégrité de la mémoire enregistrée (effectif après redémarrage)." }
   Write-Host "   VBS peut rester actif si Hyper-V, WSL2 ou le Bac à sable Windows sont utilisés, ou si Sécurité Windows le réactive." -ForegroundColor Yellow
   Write-Host "   Vérifie après redémarrage : Sécurité Windows > Sécurité de l'appareil > Isolation du noyau. Le gain dépend du PC (souvent faible)."
 }
@@ -170,12 +246,13 @@ if ($TRIM) {
 
 if ($NettoyageTemp) {
   Etape "Nettoyage des fichiers temporaires"
-  # v5.6 : jamais de suivi des liens (jonction / lien symbolique dans Temp = on supprime le lien, pas sa cible),
-  # et gain mesuré sur les lecteurs réellement concernés (pas toujours C:)
-  $dossiers = @($env:TEMP, "$env:SystemRoot\Temp") | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+  # Les racines viennent des dossiers connus de Windows, même si TEMP a été redirigé.
+  $dossiers = @(Dossiers-TemporairesWindows)
+  if (-not $dossiers.Count) { Echec "Aucun dossier temporaire Windows accessible pour ce nettoyage." }
   $lecteurs = @($dossiers | ForEach-Object { ([IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $_).ProviderPath)).Substring(0, 1) } | Select-Object -Unique)
   $avant = @{}; foreach ($l in $lecteurs) { $avant[$l] = (Get-PSDrive $l).Free }
   function Vider-Dossier($d) {
+    if (-not (Dossier-Nettoyable $d)) { return }
     foreach ($e in @(Get-ChildItem -LiteralPath $d -Force)) {
       if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         # lien : on enlève le lien lui-même (le dossier pointé n'est pas touché)
@@ -187,7 +264,7 @@ if ($NettoyageTemp) {
   foreach ($d in $dossiers) { Vider-Dossier $d }
   $gain = 0; foreach ($l in $lecteurs) { $gain += ((Get-PSDrive $l).Free - $avant[$l]) }
   $gain = [math]::Max(0.0, [math]::Round($gain / 1MB))
-  Ok "Fichiers temporaires supprimés ($gain Mo libérés ; les fichiers en cours d'utilisation sont ignorés)."
+  if ($dossiers.Count) { Ok "Fichiers temporaires supprimés ($gain Mo libérés ; les fichiers en cours d'utilisation sont ignorés)." }
 }
 
 # v5.16 : caches de shaders (DirectX / NVIDIA / AMD / Intel) et caches d'icônes / miniatures
@@ -213,8 +290,9 @@ if ($CachesShaders) {
   function Sous-Racine($chemin, $racine) {
     try {
       $c = [IO.Path]::GetFullPath($chemin)
-      $r = [IO.Path]::GetFullPath($racine).TrimEnd('\')
-      return $c.Equals($r, [StringComparison]::OrdinalIgnoreCase) -or $c.StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase)
+      $separateur = [IO.Path]::DirectorySeparatorChar
+      $r = [IO.Path]::GetFullPath($racine).TrimEnd($separateur)
+      return $c.StartsWith($r + $separateur, [StringComparison]::OrdinalIgnoreCase)
     } catch { return $false }
   }
   # Vide le CONTENU de $d (fichiers et sous-dossiers). $d lui-même n'est jamais supprimé.
@@ -235,32 +313,36 @@ if ($CachesShaders) {
     }
     return @{ Gain = $gain; Ok = $ok; Saut = $saut }
   }
-  $total = [int64]0; $nf = 0; $ns = 0; $vus = 0
+  $total = [int64]0; $nf = 0; $ns = 0
   foreach ($d in $racines) {
     if (-not $d -or -not (Test-Path -LiteralPath $d)) { continue }
-    $vus++
+    if (-not (Dossier-Nettoyable $d)) { $ns++; continue }
     $r = Vider-ContenuCache $d
     $total += $r.Gain; $nf += $r.Ok; $ns += $r.Saut
   }
   $expl = Join-Path $local "Microsoft\Windows\Explorer"
-  if ($expl -and (Test-Path -LiteralPath $expl)) {
-    $vus++
+  if ($expl -and (Test-Path -LiteralPath $expl) -and -not (Dossier-Nettoyable $expl)) { $ns++ }
+  elseif ($expl -and (Dossier-Nettoyable $expl)) {
     foreach ($e in @(Get-ChildItem -LiteralPath $expl -Force -ErrorAction SilentlyContinue -File | Where-Object { $_.Name -match '^(thumbcache|iconcache)_.*\.db$' })) {
-      if (-not (Sous-Racine $e.FullName $expl)) { $ns++; continue }
+      if (-not (Sous-Racine $e.FullName $expl) -or ($e.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $ns++; continue }
       $taille = [int64]0; try { $taille = [int64]$e.Length } catch {}
       try { [IO.File]::Delete($e.FullName); $total += $taille; $nf++ } catch { $ns++ }
     }
   }
   $mo = [math]::Max(0.0, [math]::Round($total / 1MB))
   if ($nf -eq 0 -and $ns -eq 0) { Write-Host " - Aucun cache trouvé : rien à nettoyer." }
-  elseif ($nf -eq 0) { Ok "Aucun fichier libéré ($ns fichier(s) en cours d'utilisation laissés en place)." }
-  else { Ok "Caches shaders et miniatures nettoyés ($mo Mo libérés, $nf fichier(s) ; les fichiers en cours d'utilisation sont ignorés)." }
+  elseif ($nf -eq 0) { Ok "Aucun fichier libéré ($ns élément(s) ignoré(s) : liens ou fichiers indisponibles)." }
+  else { Ok "Caches shaders et miniatures nettoyés ($mo Mo libérés, $nf fichier(s), $ns élément(s) ignoré(s))." }
 }
 
-if ($Hibernation -and (A-Batterie)) {
+if ($Hibernation -and ($presenceBatterie -or $pcPortable)) {
   # v5.14 : jamais sur un PC avec batterie (portable, tablette), même sans le profil « PC portable »
   Etape "Hibernation"
   Write-Host " - Batterie détectée : hibernation laissée active (elle protège ton travail quand la batterie est vide)." -ForegroundColor Yellow
+}
+elseif ($Hibernation -and ($null -eq $presenceBatterie -or $null -eq $pcPortable)) {
+  Etape "Hibernation"
+  Echec "état de la batterie inconnu : l'hibernation est conservée."
 }
 elseif ($Hibernation) {
   Etape "Hibernation"
@@ -273,14 +355,44 @@ elseif ($Hibernation) {
 
 if ($AssistantStockage) {
   Etape "Assistant de stockage"
+  $avant = $script:echecs
   reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy" /v 01 /t REG_DWORD /d 1 /f | Out-Null
-  Ok "Assistant de stockage activé."
+  if ($script:echecs -eq $avant) { Ok "Assistant de stockage activé." }
 }
 
 if ($Transparence) {
   Etape "Effets de transparence"
+  $avant = $script:echecs
   reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v EnableTransparency /t REG_DWORD /d 0 /f | Out-Null
-  Ok "Transparence désactivée."
+  if ($script:echecs -eq $avant) { Ok "Transparence désactivée." }
+}
+
+if ($AnimationsFenetre) {
+  Etape "Animations des fenêtres"
+  $avant = $script:echecs
+  reg add "HKCU\Control Panel\Desktop\WindowMetrics" /v MinAnimate /t REG_SZ /d 0 /f | Out-Null
+  if ($script:echecs -eq $avant) { Ok "Animations de réduction et d'agrandissement désactivées à la prochaine connexion." }
+}
+
+if ($AnimationsBarre) {
+  Etape "Animations de la barre des tâches"
+  $avant = $script:echecs
+  reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v TaskbarAnimations /t REG_DWORD /d 0 /f | Out-Null
+  if ($script:echecs -eq $avant) { Ok "Animations de la barre des tâches désactivées à la prochaine connexion." }
+}
+
+if ($ExplorateurRecents) {
+  Etape "Fichiers récents de l'Explorateur"
+  $avant = $script:echecs
+  reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer" /v ShowRecent /t REG_DWORD /d 0 /f | Out-Null
+  if ($script:echecs -eq $avant) { Ok "Liste des fichiers récents masquée pour ce compte. Rouvre l'Explorateur pour actualiser son affichage." }
+}
+
+if ($ExplorateurFrequents) {
+  Etape "Dossiers fréquents de l'Explorateur"
+  $avant = $script:echecs
+  reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer" /v ShowFrequent /t REG_DWORD /d 0 /f | Out-Null
+  if ($script:echecs -eq $avant) { Ok "Liste des dossiers fréquents masquée pour ce compte. Rouvre l'Explorateur pour actualiser son affichage." }
 }
 
 if ($OptimDistribution) {
@@ -288,42 +400,48 @@ if ($OptimDistribution) {
   # Mode 0 = téléchargement HTTP direct depuis Microsoft, sans partage entre PC.
   # Le service DoSvc n'est PAS désactivé (Windows Update et le Store en ont besoin) ; pas de mode 100.
   $cles = @("HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config")
-  $deja = $true
+  $deja = $true; $avant = $script:echecs
   foreach ($k in $cles) {
-    $v = (Get-ItemProperty -Path "Registry::$k" -Name DODownloadMode -ErrorAction SilentlyContinue).DODownloadMode
+    $v = (Get-ItemProperty -LiteralPath ("HKLM:\" + $k.Substring(5)) -Name DODownloadMode -ErrorAction SilentlyContinue).DODownloadMode
     if ($v -ne 0) { $deja = $false; reg add $k /v DODownloadMode /t REG_DWORD /d 0 /f | Out-Null }
   }
   if ($deja) { Ok "Partage des mises à jour déjà désactivé (rien à changer)." }
-  else { Ok "Windows ne partage plus tes mises à jour avec d'autres PC (téléchargement direct depuis Microsoft, Windows Update intact)." }
+  elseif ($script:echecs -eq $avant) { Ok "Windows ne partage plus tes mises à jour avec d'autres PC (téléchargement direct depuis Microsoft, Windows Update intact)." }
 }
 
 # --- v5.5 : nouveaux réglages (tous enregistrés avant modification, annulables avec « Tout annuler ») ---
 function Regler-DirectX($nom, $val) {
   # DirectXUserGlobalSettings est une liste « clé=valeur; » : on ne touche qu'à notre clé, les autres sont conservées
   $k = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
-  if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
-  $cur = (Get-ItemProperty -Path $k -Name DirectXUserGlobalSettings -ErrorAction SilentlyContinue).DirectXUserGlobalSettings
+  if (-not (Test-Path -LiteralPath $k -ErrorAction Stop)) { New-Item -Path $k -Force -ErrorAction Stop | Out-Null }
+  $cle = Get-Item -LiteralPath $k -ErrorAction Stop
+  try { $cur = $cle.GetValue("DirectXUserGlobalSettings", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+  finally { $cle.Dispose() }
   $paires = [ordered]@{}
   foreach ($p in ("$cur" -split ';')) { if ($p -match '^\s*([^=]+?)\s*=(.*)$') { $paires[$matches[1]] = $matches[2].Trim() } }
   $deja = ("$($paires[$nom])" -eq "$val")
   if (-not $deja) {
     $paires[$nom] = "$val"
     $txt = (($paires.Keys | ForEach-Object { "$_=$($paires[$_])" }) -join ';') + ';'
-    Set-ItemProperty -Path $k -Name DirectXUserGlobalSettings -Value $txt -Type String
+    Set-ItemProperty -LiteralPath $k -Name DirectXUserGlobalSettings -Value $txt -Type String -ErrorAction Stop
   }
   return $deja
 }
 
 if ($JeuxFenetres) {
   Etape "Optimisations pour les jeux en fenêtre"
-  if (Regler-DirectX "SwapEffectUpgradeEnable" 1) { Ok "Déjà activées (rien à changer)." }
-  else { Ok "Activées : latence plus faible et HDR auto dans les jeux en fenêtre / plein écran fenêtré." }
+  try {
+    if (Regler-DirectX "SwapEffectUpgradeEnable" 1) { Ok "Déjà activées (rien à changer)." }
+    else { Ok "Activées : latence plus faible et HDR auto dans les jeux en fenêtre / plein écran fenêtré." }
+  } catch { Echec "réglage DirectX : $($_.Exception.Message)" }
 }
 
 if ($VRR) {
   Etape "Optimisations pour la fréquence variable (VRR)"
-  if (Regler-DirectX "VRROptimizeEnable" 1) { Ok "Déjà activées (rien à changer)." }
-  else { Ok "Activées : FreeSync / G-Sync aussi pour les jeux qui ne le gèrent pas d'eux-mêmes (si l'écran le permet)." }
+  try {
+    if (Regler-DirectX "VRROptimizeEnable" 1) { Ok "Déjà activées (rien à changer)." }
+    else { Ok "Activées : FreeSync / G-Sync aussi pour les jeux qui ne le gèrent pas d'eux-mêmes (si l'écran le permet)." }
+  } catch { Echec "réglage DirectX : $($_.Exception.Message)" }
 }
 
 if ($EdgeArrierePlan) {
@@ -331,25 +449,28 @@ if ($EdgeArrierePlan) {
   $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { $_ -and (Test-Path $_) }
   if (-not $edge) { Write-Host " - Edge n'est pas installé : rien à faire." -ForegroundColor Yellow }
   else {
+    $avant = $script:echecs
     reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v StartupBoostEnabled /t REG_DWORD /d 0 /f | Out-Null
     reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v BackgroundModeEnabled /t REG_DWORD /d 0 /f | Out-Null
-    Ok "Edge ne se précharge plus au démarrage et ne reste plus ouvert une fois fermé (Edge fonctionne normalement)."
+    if ($script:echecs -eq $avant) { Ok "Edge ne se précharge plus au démarrage et ne reste plus ouvert une fois fermé (Edge fonctionne normalement)." }
   }
 }
 
 if ($DelaiDemarrage) {
   Etape "Délai des applis au démarrage"
   $k = "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize"
+  $avant = $script:echecs
   reg add $k /v StartupDelayInMSec /t REG_DWORD /d 0 /f | Out-Null
   reg add $k /v WaitForIdleState /t REG_DWORD /d 0 /f | Out-Null
-  Ok "Les applis de démarrage se lancent sans attendre (bureau prêt un peu plus tôt)."
+  if ($script:echecs -eq $avant) { Ok "Les applis de démarrage se lancent sans attendre (bureau prêt un peu plus tôt)." }
 }
 
 if ($AppsArrierePlan) {
   Etape "Applis du Store en arrière-plan"
   # 2 = refusé pour toutes les applis du Store (les programmes classiques ne sont pas concernés)
+  $avant = $script:echecs
   reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy" /v LetAppsRunInBackground /t REG_DWORD /d 2 /f | Out-Null
-  Ok "Applis du Store bloquées en arrière-plan (certaines notifications, comme Courrier ou Teams version Store, peuvent arriver en retard)."
+  if ($script:echecs -eq $avant) { Ok "Applis du Store bloquées en arrière-plan (certaines notifications, comme Courrier ou Teams version Store, peuvent arriver en retard)." }
 }
 
 if ($WinSxS) {
@@ -382,23 +503,34 @@ if ($ModeAlimPerf) {
 
 if ($GpuJeux) {
   Etape "Carte graphique puissante pour les jeux"
-  # Même réglage que Paramètres > Affichage > Graphiques > « Hautes performances », jeu par jeu. Une préférence déjà
-  # choisie (par toi ou par Windows) n'est JAMAIS remplacée. Valeurs d'origine sauvegardées avant (« Tout annuler »).
-  . (Join-Path $PSScriptRoot "Sauvegarde-Reglages.ps1") -NonInteractif:$NonInteractif
-  $gpuPci = @(Get-CimInstance Win32_VideoController | Where-Object { "$($_.PNPDeviceID)" -like 'PCI\*' })
-  if ($gpuPci.Count -lt 2) { Write-Host " - Une seule carte graphique : rien à régler." -ForegroundColor Yellow }
-  else {
-    $k = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
-    if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
-    $exist = @((Get-Item -Path $k).GetValueNames())
-    $n = 0; $deja = 0
-    foreach ($exe in @(Lister-ExeJeux)) {
-      if ($exist -contains $exe) { $deja++; continue }
-      try { Set-ItemProperty -Path $k -Name $exe -Value "GpuPreference=2;" -Type String -ErrorAction Stop; $n++ } catch { Echec "préférence graphique de $exe" }
+  # Toute préférence déjà choisie est laissée en place. La liste effectivement écrite est sauvegardée au même moment.
+  try {
+    . (Join-Path $PSScriptRoot "Sauvegarde-Reglages.ps1") -NonInteractif:$NonInteractif
+    $gpuPci = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { "$($_.PNPDeviceID)" -like 'PCI\*' })
+    if ($gpuPci.Count -lt 2) { Write-Host " - Moins de deux cartes graphiques PCI détectées : rien à régler." -ForegroundColor Yellow }
+    else {
+      $k = "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences"
+      $exes = @(Lister-ExeJeux)
+      $d = Lire-Sauvegarde
+      $candidats = @(foreach ($exe in $exes) {
+        $id = "HKCU\Software\Microsoft\DirectX\UserGpuPreferences|$exe"
+        if (-not (Lire-ValeurReg $id).Existe) { $exe }
+      })
+      if ($candidats.Count) {
+        [void](Retenir-Registre @($candidats | ForEach-Object { "HKCU\Software\Microsoft\DirectX\UserGpuPreferences|$_" }) $d)
+        Ecrire-Sauvegarde $d
+        if (-not (Test-Path -LiteralPath $k -ErrorAction Stop)) { New-Item -Path $k -Force -ErrorAction Stop | Out-Null }
+      }
+      $n = 0; $deja = $exes.Count - $candidats.Count
+      foreach ($exe in $candidats) {
+        if ((Lire-ValeurReg "HKCU\Software\Microsoft\DirectX\UserGpuPreferences|$exe").Existe) { $deja++; continue }
+        try { Set-ItemProperty -LiteralPath $k -Name $exe -Value "GpuPreference=2;" -Type String -ErrorAction Stop; $n++ }
+        catch { Echec "préférence graphique de $exe ($($_.Exception.Message))" }
+      }
+      if ($n -or $deja) { Ok "$n jeu(x) réglé(s) sur la carte graphique puissante$(if ($deja) { ", $deja déjà réglé(s) (laissés tels quels)" })." }
+      elseif (-not $exes.Count) { Write-Host " - Aucun jeu Steam ou Epic trouvé : rien à régler." }
     }
-    if ($n -or $deja) { Ok "$n jeu(x) réglé(s) sur la carte graphique puissante$(if ($deja) { ", $deja déjà réglé(s) (laissés tels quels)" })." }
-    else { Write-Host " - Aucun jeu Steam ou Epic trouvé : rien à régler." }
-  }
+  } catch { Echec "préférences graphiques : $($_.Exception.Message)" }
 }
 
 if ($OptimLecteurs) {

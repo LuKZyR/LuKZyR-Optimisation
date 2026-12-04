@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.10",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/1f60c5254e04fb833d660153c33d104f1646c20b/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.10.zip",
-  "notes": "Nouvel écran de démarrage, repère de progression en trois phases et temps écoulé affiché après huit secondes.",
-  "sha256": "275e828a59bbb1f0a1a421ce44f41f734afc77ba5cb89c6bb6b02574076c1c6e"
+  "build": "6.11",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/f3fe4904fc5144d75445739d9f8e19d82b902c1c/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.11.zip",
+  "notes": "Nettoyage limité aux dossiers Temp de Windows, intégrité de la mémoire sur choix manuel et aperçu des réglages corrigé sur toutes les pages.",
+  "sha256": "d00b22088027e865490561c7077695c5c33c9a06c8cac6531171df1016126e97"
 }

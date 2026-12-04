@@ -1,4 +1,4 @@
-param([switch]$NonInteractif)
+﻿param([switch]$NonInteractif)
 # Désinstallation de Microsoft Edge (garde WebView2, nécessaire à beaucoup d'applis)
 # v5.6 : refuse de désinstaller s'il n'y a aucun autre navigateur ; code 1 si Edge est toujours là.
 $ErrorActionPreference = "SilentlyContinue"

@@ -1,4 +1,4 @@
-param([string[]]$Apps = @("Discord","Steam","Epic Games","Brave","Spotify","Ubisoft Connect","Rockstar Games"), [switch]$SansQuestion, [switch]$NonInteractif, [switch]$MajTout)
+﻿param([string[]]$Apps = @("Discord","Steam","Epic Games","Brave","Spotify","Ubisoft Connect","Rockstar Games"), [switch]$SansQuestion, [switch]$NonInteractif, [switch]$MajTout)
 # Installation des applis via winget (sources officielles) : Discord, Steam, Epic Games, Brave, Spotify, Ubisoft Connect,
 # Rockstar Games, EA app, Battle.net, GOG Galaxy, 7-Zip, VLC, OBS Studio (sans paramètre : les 7 premières)
 $ErrorActionPreference = "SilentlyContinue"
@@ -22,7 +22,9 @@ function Trouver-Winget {
   if ($c -and $c.Source -and (Test-Path $c.Source)) { return $c.Source }
   $alias = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\winget.exe"
   if (Test-Path $alias) { return $alias }
-  $d = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object { try { [version](($_.Directory.Name -split '_')[1]) } catch { [version]"0.0" } } -Descending | Select-Object -First 1
+  $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+  if ($arch -eq "AMD64") { $arch = "x64" }
+  $d = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_${arch}__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object { try { [version](($_.Directory.Name -split '_')[1]) } catch { [version]"0.0" } } -Descending | Select-Object -First 1
   if ($d) { return $d.FullName }
   return $null
 }
@@ -56,8 +58,11 @@ $echecs = 0
 foreach ($nom in $applis.Keys) {
   if ($Apps -notcontains $nom) { continue }
   $id = $applis[$nom]
-  $deja = & $winget list --id $id --exact --source winget --accept-source-agreements --disable-interactivity 2>&1 | Select-String ([regex]::Escape($id))
-  if ($deja) { Write-Host " - $nom déjà installé." -ForegroundColor Yellow; continue }
+  $resultatListe = & $winget list --id $id --exact --source winget --accept-source-agreements --disable-interactivity 2>&1
+  if ($LASTEXITCODE -eq 0 -and ($resultatListe | Select-String ("\s" + [regex]::Escape($id) + "\s"))) {
+    Write-Host " - $nom déjà installé." -ForegroundColor Yellow
+    continue
+  }
   Write-Host " - Installation de $nom..."
   if ($nom -eq "Spotify") {
     # L'installeur de Spotify refuse de tourner en administrateur : on le relance avec des droits normaux

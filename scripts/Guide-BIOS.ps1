@@ -1,6 +1,6 @@
-param([switch]$Exporter, [switch]$SansOuvrir)
+﻿param([switch]$Exporter, [switch]$SansOuvrir)
 # =====================================================================
-#  LUKZYR OPTIMISATION v0.1 bêta  -  Guide BIOS personnalisé
+#  LUKZYR OPTIMISATION v0.2 bêta  -  Guide BIOS personnalisé
 #  Détecte la carte mère (et CPU, RAM, GPU, UEFI, Secure Boot, TPM)
 #  puis écrit un guide adapté à CE PC. Ne modifie jamais le BIOS.
 #
@@ -102,17 +102,21 @@ function Marque-Disque($n) {
 # 1) Lecture du matériel (Windows). Chaque mesure est protégée : une
 #    erreur donne simplement "inconnu".
 # ---------------------------------------------------------------------
-function Lire-MaterielBios {
+function Lire-MaterielBios($releves) {
   $m = [ordered]@{}
-  $m.Board    = try { Get-CimInstance Win32_BaseBoard -ErrorAction Stop | Select-Object -First 1 } catch { $null }
-  $m.Bios     = try { Get-CimInstance Win32_BIOS -ErrorAction Stop | Select-Object -First 1 } catch { $null }
-  $m.Cpu      = try { Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1 } catch { $null }
-  $m.Mems     = try { @(Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop) } catch { @() }
-  $m.Gpus     = try { @(Get-CimInstance Win32_VideoController -ErrorAction Stop) } catch { @() }
-  $m.Systeme  = try { Get-CimInstance Win32_ComputerSystem -ErrorAction Stop | Select-Object -First 1 } catch { $null }
-  # v5.6 : un onduleur (UPS) branché en USB apparaît aussi comme « batterie » : il est ignoré
-  $m.Batterie = try { [bool]@(Get-CimInstance Win32_Battery -ErrorAction Stop | Where-Object { "$($_.Name) $($_.DeviceID)" -notmatch 'UPS|APC|Eaton|CyberPower|Back-?UPS|Onduleur|Smart-UPS' }).Count } catch { $false }
-  $m.Chassis  = try { @((Get-CimInstance Win32_SystemEnclosure -ErrorAction Stop | Select-Object -First 1).ChassisTypes) } catch { @() }
+  if ($null -ne $releves) {
+    foreach ($cle in $releves.Keys) { $m[$cle] = $releves[$cle] }
+  } else {
+    $m.Board    = try { Get-CimInstance Win32_BaseBoard -ErrorAction Stop | Select-Object -First 1 } catch { $null }
+    $m.Bios     = try { Get-CimInstance Win32_BIOS -ErrorAction Stop | Select-Object -First 1 } catch { $null }
+    $m.Cpu      = try { Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1 } catch { $null }
+    $m.Mems     = try { @(Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop) } catch { @() }
+    $m.Gpus     = try { @(Get-CimInstance Win32_VideoController -ErrorAction Stop) } catch { @() }
+    $m.Systeme  = try { Get-CimInstance Win32_ComputerSystem -ErrorAction Stop | Select-Object -First 1 } catch { $null }
+    # v5.6 : un onduleur (UPS) branché en USB apparaît aussi comme « batterie » : il est ignoré
+    $m.Batterie = try { [bool]@(Get-CimInstance Win32_Battery -ErrorAction Stop | Where-Object { "$($_.Name) $($_.DeviceID)" -notmatch 'UPS|APC|Eaton|CyberPower|Back-?UPS|Onduleur|Smart-UPS' }).Count } catch { $false }
+    $m.Chassis  = try { @((Get-CimInstance Win32_SystemEnclosure -ErrorAction Stop | Select-Object -First 1).ChassisTypes) } catch { @() }
+  }
   # UEFI ou Legacy : Windows fournit la variable d'environnement firmware_type
   $fw = "$env:firmware_type"
   if (-not $fw) { try { if ((bcdedit /enum "{current}" 2>$null) -match 'winload\.efi') { $fw = "UEFI" } elseif ((bcdedit /enum "{current}" 2>$null) -match 'winload\.exe') { $fw = "Legacy" } } catch {} }
@@ -122,7 +126,7 @@ function Lire-MaterielBios {
   # TPM
   $m.Tpm = $null
   try {
-    $t = Get-CimInstance -Namespace "root\cimv2\Security\MicrosoftTpm" -ClassName Win32_Tpm -ErrorAction Stop | Select-Object -First 1
+    $t = Get-CimInstance -Namespace "root\cimv2\Security\MicrosoftTpm" -ClassName Win32_Tpm -OperationTimeoutSec 7 -ErrorAction Stop | Select-Object -First 1
     if ($t) { $m.Tpm = [pscustomobject]@{ Present = $true; Actif = [bool]$t.IsEnabled_InitialValue; Version = ("$($t.SpecVersion)" -split ',')[0].Trim() } }
     else { $m.Tpm = [pscustomobject]@{ Present = $false; Actif = $false; Version = "" } }
   } catch {
@@ -463,7 +467,7 @@ function Get-GuideBios($m) {
   function OuiNon($v, $oui = "oui", $non = "non") { if ($null -eq $v) { "inconnu" } elseif ($v) { $oui } else { $non } }
 
   A "GUIDE BIOS PERSONNALISÉ - $($p.Nom)"
-  A "Généré par LuKZyR Optimisation v0.1 bêta le $((Get-Date).ToString('dd/MM/yyyy'))."
+  A "Généré par LuKZyR Optimisation v0.2 bêta le $((Get-Date).ToString('dd/MM/yyyy'))."
   A "Ce guide n'applique rien : c'est toi qui choisis dans le BIOS. Les noms de menus"
   A "peuvent varier un peu selon la version du BIOS."
   A ""

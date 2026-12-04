@@ -1,4 +1,4 @@
-param([switch]$NonInteractif, [switch]$SansPointRestauration, [switch]$Debloat, [switch]$Telemetrie, [switch]$Copilot, [switch]$OneDrive, [switch]$Edge, [switch]$SansEdge)
+﻿param([switch]$NonInteractif, [switch]$SansPointRestauration, [switch]$Debloat, [switch]$Telemetrie, [switch]$Copilot, [switch]$OneDrive, [switch]$Edge, [switch]$SansEdge, [switch]$LogicielsTiers)
 # Débloatage SÛR de Windows 10/11 - ne touche pas au Store, Xbox, Defender, Windows Update, pilotes
 # Sans paramètre : mode console (tout le débloat, questions pour Copilot / OneDrive / Edge).
 # Depuis l'interface : -NonInteractif + -Debloat / -Telemetrie / -Copilot / -OneDrive (/ -Edge), aucune question.
@@ -50,17 +50,47 @@ if (-not $NonInteractif) {
   $Debloat = $true; $Telemetrie = $true
   $Copilot  = (Read-Host "Supprimer aussi Copilot ? (o/n)") -eq "o"
   $OneDrive = (Read-Host "Désinstaller OneDrive ? (tes fichiers déjà synchronisés restent sur le PC) (o/n)") -eq "o"
+  if (-not $PSBoundParameters.ContainsKey("LogicielsTiers")) {
+    $LogicielsTiers = (Read-Host "Désinstaller McAfee, Norton et ExpressVPN ? Cela retire leur protection ou leur VPN. (o/n)") -eq "o"
+  }
   if (-not $SansEdge) { $Edge = (Read-Host "Désinstaller Microsoft Edge ? (garde un autre navigateur, ex. Brave) (o/n)") -eq "o" }
 }
 
 if (-not $SansPointRestauration) {
   # v5.6 : même script que l'interface (fréquence sauvegardée puis remise, résultat vérifié)
-  & (Join-Path $PSScriptRoot "Point-Restauration.ps1") -NonInteractif -Description "Avant debloat"
+  $ancienEapPoint = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = "Stop"
+    $global:LASTEXITCODE = 1
+    & (Join-Path $PSScriptRoot "Point-Restauration.ps1") -NonInteractif -Description "Avant debloat"
+    $codePoint = $global:LASTEXITCODE
+  } catch {
+    Write-Host "ÉCHEC : impossible de lancer le point de restauration ($($_.Exception.Message))." -ForegroundColor Red
+    $codePoint = 1
+  } finally { $ErrorActionPreference = $ancienEapPoint }
+  # Code 3 : la sauvegarde préalable est illisible ou impossible. Il est interdit de continuer
+  # car les valeurs d'origine nécessaires à « Tout annuler » ne sont plus garanties.
+  if ($codePoint -eq 3) { Write-Host "Arrêt : la sauvegarde préalable a échoué, rien n'a été modifié." -ForegroundColor Red; exit 3 }
+  if ($codePoint -eq 4) { Write-Host "Arrêt : impossible de rétablir la fréquence des points de restauration." -ForegroundColor Red; exit 4 }
   # v5.14 : code 2 = un point récent (moins de 10 min) existait déjà et est réutilisé (dit clairement par le script)
-  if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) {
-    if ($NonInteractif) { Write-Host "Arrêt : pas de point de restauration, rien n'a été modifié." -ForegroundColor Red; exit 1 }
-    if ((Read-Host "Continuer SANS point de restauration ? (o/n)") -ne "o") { Write-Host "Arrêt : rien n'a été modifié."; exit 1 }
+  if ($codePoint -ne 0 -and $codePoint -ne 2) {
+    if ($NonInteractif) { Write-Host "Arrêt : pas de point de restauration, rien n'a été modifié." -ForegroundColor Red; exit 3 }
+    if ((Read-Host "Continuer SANS point de restauration ? (o/n)") -ne "o") { Write-Host "Arrêt : rien n'a été modifié."; exit 3 }
   }
+}
+
+if (-not $SansPointRestauration) {
+  $elementsSauvegarde = @(if ($Debloat) { "debloat" }; if ($Telemetrie) { "telemetrie" }; if ($Copilot) { "copilot" })
+  $ancienEapSauvegarde = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = "Stop"
+    $global:LASTEXITCODE = 0
+    & (Join-Path $PSScriptRoot "Sauvegarde-Reglages.ps1") -NonInteractif -Sauvegarder -Elements ($elementsSauvegarde -join ',')
+    if ($global:LASTEXITCODE -ne 0) { throw "Code de sauvegarde $global:LASTEXITCODE" }
+  } catch {
+    Write-Host "Arrêt : sauvegarde des réglages impossible ($($_.Exception.Message))." -ForegroundColor Red
+    exit 3
+  } finally { $ErrorActionPreference = $ancienEapSauvegarde }
 }
 
 if ($Debloat) {
@@ -81,12 +111,18 @@ $applis = @(
   "*Instagram*","*TikTok*","*BytedancePte*","*Twitter*","*Disney*","*Netflix*","*AmazonVideo*","*PrimeVideo*",
   "*Hulu*","*Pandora*","*Shazam*","*Flipboard*","*TuneIn*","*Plex*","*ESPN*","*Picsart*","*Duolingo*","*king.com*",
   "*CandyCrush*","*BubbleWitch*","*FarmVille*","*HiddenCity*","*MarchofEmpires*","*RoyalRevolt*","*Asphalt*","*Sling*",
-  "*McAfee*","*Norton*","*ExpressVPN*","*Booking*","*Xing*"
+  "*Booking*","*Xing*"
 )
 # v5.6 : listes lues UNE fois ; résultat vérifié pour chaque paquet ; retrait pour tous les comptes (-AllUsers)
 # et de l'image Windows (paquets « provisionnés » : ne reviennent pas pour les nouveaux comptes)
-$installes = @(Get-AppxPackage -AllUsers | Where-Object { -not $_.NonRemovable -and -not $_.IsFramework })
-$provisionnes = @(Get-AppxProvisionedPackage -Online)
+try {
+  $installes = @(Get-AppxPackage -AllUsers -ErrorAction Stop | Where-Object { -not $_.NonRemovable -and -not $_.IsFramework })
+  $provisionnes = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)
+} catch {
+  Echec "inventaire Appx indisponible ($($_.Exception.Message))"
+  $installes = @(); $provisionnes = @()
+  $inventaireEchoue = $true
+}
 $nb = 0
 foreach ($a in $applis) {
   foreach ($p in @($installes | Where-Object { $_.Name -like $a })) {
@@ -97,11 +133,11 @@ foreach ($a in $applis) {
     }
   }
   foreach ($pp in @($provisionnes | Where-Object { $_.DisplayName -like $a })) {
-    try { [void](Remove-AppxProvisionedPackage -Online -PackageName $pp.PackageName -ErrorAction Stop); Write-Host " - Retiré de l'image Windows : $($pp.DisplayName)" -ForegroundColor Green }
+    try { [void](Remove-AppxProvisionedPackage -Online -PackageName $pp.PackageName -ErrorAction Stop); Write-Host " - Retiré de l'image Windows : $($pp.DisplayName)" -ForegroundColor Green; $nb++ }
     catch { Echec "$($pp.DisplayName) n'a pas pu être retiré de l'image Windows ($($_.Exception.Message))" }
   }
 }
-if (-not $nb) { Write-Host " - Aucune appli inutile installée (déjà propre)." }
+if (-not $inventaireEchoue -and -not $nb -and -not $script:echecs) { Write-Host " - Aucune appli ciblée à retirer." }
 
 Etape "Moins de pub et de suivi"
 # Pubs et suggestions dans le menu Démarrer / écran de verrouillage
@@ -148,7 +184,7 @@ if ($Telemetrie) {
 if ($Copilot) {
   Etape "Copilot"
   # v5.3 : Windows 11 23H2/24H2 : l'appli « Microsoft.Copilot » ; les composants système (NonRemovable) sont laissés tels quels
-  $p = @(Get-AppxPackage -AllUsers -Name "*Copilot*" -ErrorAction SilentlyContinue | Where-Object { -not $_.NonRemovable -and -not $_.IsFramework })
+$p = @(Get-AppxPackage -AllUsers -Name "Microsoft.Copilot" -ErrorAction SilentlyContinue | Where-Object { -not $_.NonRemovable -and -not $_.IsFramework })
   if ($p.Count) {
     foreach ($x in $p) {
       try { Remove-AppxPackage -Package $x.PackageFullName -AllUsers -ErrorAction Stop; Write-Host " - Appli supprimée : $($x.Name)" -ForegroundColor Green }
@@ -156,10 +192,95 @@ if ($Copilot) {
     }
   } else { Write-Host " - Appli Copilot absente." }
   # ne revient pas pour les nouveaux comptes
-  try { Get-AppxProvisionedPackage -Online -ErrorAction Stop | Where-Object { $_.DisplayName -like "*Copilot*" } | ForEach-Object { try { [void](Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -ErrorAction Stop); Write-Host " - Copilot retiré de l'image Windows (nouveaux comptes)." } catch {} } } catch {}
+  try {
+    $copilotProvisionne = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop | Where-Object { $_.DisplayName -eq "Microsoft.Copilot" })
+    foreach ($pp in $copilotProvisionne) {
+      [void](Remove-AppxProvisionedPackage -Online -PackageName $pp.PackageName -ErrorAction Stop)
+      Write-Host " - Copilot retiré de l'image Windows (nouveaux comptes)."
+    }
+  } catch { Echec "Copilot dans l'image Windows ($($_.Exception.Message))" }
   [void](Reg-Dword "HKCU\Software\Policies\Microsoft\Windows\WindowsCopilot" TurnOffWindowsCopilot 1)
   [void](Reg-Dword "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" ShowCopilotButton 0)
   Write-Host " - Copilot désactivé." -ForegroundColor Green
+}
+
+function Supprimer-LogicielsTiers {
+  # Noms exacts des éditions grand public : WinGet sait désinstaller une application
+  # enregistrée dans Windows, même si elle a été installée hors de son catalogue.
+  $nomsWindows = @(
+    "McAfee", "McAfee LiveSafe", "McAfee Total Protection", "McAfee Internet Security",
+    "McAfee AntiVirus Plus", "McAfee Security Scan Plus", "McAfee WebAdvisor", "WebAdvisor by McAfee", "McAfee+",
+    "Norton", "Norton 360", "Norton 360 for Gamers", "Norton Security", "Norton Security Ultra",
+    "Norton AntiVirus", "Norton AntiVirus Plus", "Norton Internet Security", "ExpressVPN"
+  )
+  $nomsAppx = @(
+    "McAfeeWPSSparsePackage", "McAfeeSecurity", "McAfeePersonalSecurity", "McAfee.McAfeeSecurity",
+    "NortonSecurity", "Norton360", "NortonLifeLock.Norton360", "ExpressVPN", "ExpressVPN.ExpressVPN"
+  )
+  $winget = Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+  if (-not $winget) {
+    $aliasWinget = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\winget.exe"
+    if (Test-Path -LiteralPath $aliasWinget) { $winget = $aliasWinget }
+  }
+  if (-not $winget) {
+    $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    if ($arch -eq "AMD64") { $arch = "x64" }
+    $winget = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_${arch}__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
+      Sort-Object { try { [version](($_.Directory.Name -split '_')[1]) } catch { [version]"0.0" } } -Descending |
+      Select-Object -First 1 -ExpandProperty FullName
+  }
+  $nbRetraits = 0
+  $echecsAvant = $script:echecs
+  if ($winget) {
+    foreach ($nom in $nomsWindows) {
+      try {
+        $global:LASTEXITCODE = 1
+        $sortie = @(& $winget uninstall --name $nom --exact --source winget --silent --disable-interactivity 2>&1)
+        $code = $global:LASTEXITCODE
+        if ($code -eq -1978335212) { continue } # 0x8A150014 : aucune application correspondante
+        foreach ($ligne in $sortie) {
+          if ("$ligne".Trim() -and "$ligne" -notmatch '[█▒]|^[\s/|\\-]+$') { Write-Host "   $ligne" }
+        }
+        if ($code -eq 0) { $nbRetraits++; Write-Host " - Désinstalleur de $nom terminé avec succès." -ForegroundColor Green }
+        elseif ($code -in @(1641, 3010)) { $nbRetraits++; Write-Host " - Désinstallation de $nom : redémarrage demandé." -ForegroundColor Yellow }
+        else { Echec "$nom : désinstallation refusée ou incomplète (code $code). Vérifie dans Paramètres > Applications." }
+      } catch { Echec "désinstallation de $nom ($($_.Exception.Message))" }
+    }
+  } else {
+    Echec "WinGet indisponible : désinstalle les applications de bureau dans Paramètres > Applications."
+  }
+
+  try {
+    $paquets = @(Get-AppxPackage -AllUsers -ErrorAction Stop |
+      Where-Object { $_.Name -in $nomsAppx -and -not $_.NonRemovable -and -not $_.IsFramework })
+    foreach ($p in $paquets) {
+      try {
+        Remove-AppxPackage -Package $p.PackageFullName -AllUsers -ErrorAction Stop
+        $nbRetraits++
+        Write-Host " - Paquet supprimé : $($p.Name)" -ForegroundColor Green
+      } catch { Echec "$($p.Name) : retrait du paquet impossible ($($_.Exception.Message))" }
+    }
+  } catch { Echec "inventaire des paquets de sécurité / VPN ($($_.Exception.Message))" }
+
+  try {
+    $paquets = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop |
+      Where-Object { $_.DisplayName -in $nomsAppx })
+    foreach ($p in $paquets) {
+      try {
+        [void](Remove-AppxProvisionedPackage -Online -PackageName $p.PackageName -ErrorAction Stop)
+        $nbRetraits++
+        Write-Host " - Paquet retiré pour les futurs comptes : $($p.DisplayName)" -ForegroundColor Green
+      } catch { Echec "$($p.DisplayName) : retrait de l'image Windows impossible ($($_.Exception.Message))" }
+    }
+  } catch { Echec "inventaire des paquets provisionnés de sécurité / VPN ($($_.Exception.Message))" }
+  if (-not $nbRetraits -and $echecsAvant -eq $script:echecs) {
+    Write-Host " - Aucune édition reconnue de McAfee, Norton ou ExpressVPN détectée."
+  }
+}
+
+if ($LogicielsTiers) {
+  Etape "Désinstallation de McAfee, Norton et ExpressVPN"
+  Supprimer-LogicielsTiers
 }
 
 if ($OneDrive) {

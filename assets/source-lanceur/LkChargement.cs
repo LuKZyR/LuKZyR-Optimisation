@@ -1,207 +1,455 @@
-// LuKZyR Optimisation v0.1 bêta (version interne 5.3) - écran de chargement de l'appli (scripts\LkChargement.dll)
-// v5.2 : l'écran était piloté par un minuteur PowerShell dans un 2e runspace ; si ce minuteur cessait
-// d'être servi, plus rien ne pouvait le fermer (écran figé « Prêt 65 % » au-dessus de l'appli).
-// v5.3 : écran 100 % C# sur son propre fil (aucun code PowerShell n'y tourne), état partagé en champs
-// volatils, et PLUSIEURS chemins de fermeture indépendants :
-//   1. Finish() (fenêtre principale affichée)  -> la barre file à 100 %
-//      Ready()  (fenêtre principale entièrement opaque) -> fondu de l'écran (pas de bureau entre les deux)
-//   2. Close()  (fenêtre principale fermée, ou filet de sécurité 2 s après l'affichage) -> WM_CLOSE posté
-//   3. chien de garde interne : dès qu'une fenêtre visible « LuKZyR Optimisation » de CE processus existe
-//      depuis 2 s -> Finish ; Finish + 2,5 s sans Ready -> fondu ; Finish + 4 s -> fermeture forcée
-//   4. plafond absolu (10 min) ; fil d'arrière-plan : il meurt avec le processus
-// Jamais TopMost.
+﻿// Ecran de chargement WinForms partage entre le lanceur et PowerShell.
 using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
+#if !LK_LANCEUR
 [assembly: AssemblyTitle("LuKZyR Optimisation - chargement")]
 [assembly: AssemblyProduct("LuKZyR Optimisation")]
 [assembly: AssemblyCompany("Lukzyr")]
 [assembly: AssemblyCopyright("Copyright © 2026 Lukzyr")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
-[assembly: AssemblyInformationalVersion("0.1.0-beta")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.11")]
+[assembly: AssemblyInformationalVersion("0.2.0-beta+6.11")]
+#endif
+
+internal sealed class ProgressionChargement {
+  internal float Valeur { get; private set; }
+  internal ProgressionChargement(float valeur) { Valeur = valeur; }
+  internal void Avancer(float cible, double secondes, bool reduit) {
+    cible = Math.Max(Valeur, Math.Min(cible, 100f));
+    Valeur = reduit ? cible : Valeur + (cible - Valeur) * (float)(1 - Math.Exp(-15 * Math.Max(0, secondes)));
+    if (cible - Valeur < 0.15f) Valeur = cible;
+  }
+  internal static double Opacite(double secondes) {
+    double reste = Math.Max(0, Math.Min(1, 1 - secondes / 0.12));
+    return reste * reste * (3 - 2 * reste);
+  }
+  internal static int Intervalle(float affiche, float cible, bool fermeture) {
+    if (fermeture) return 16;
+    return cible - affiche >= 0.15f ? 25 : 750;
+  }
+}
+
+internal class LkSurfaceChargement : Form {
+  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(int action, int param, ref int valeur, int flags);
+  readonly string racine, version;
+  readonly bool anglais;
+  const int Largeur = 600, Hauteur = 240;
+  readonly Color fond, bord, texte, gris, acc, piste, attente;
+  readonly Color panneauDebut, panneauFin, motif, barreDebut, barreFin;
+  readonly string[] phases, indications;
+  readonly float s;
+  readonly Font titre, etiquette, categorie, statut;
+  readonly Icon iconeFenetre;
+  Bitmap decor;
+  float pourcent;
+  int phase;
+  string etape = "", libelle = "";
+  int secondes = -1;
+  bool attenteLongue;
+  protected bool ImageDessinee { get; private set; }
+
+  internal static bool ReduireMouvement(bool preference) {
+    int active = 1;
+    try { if (SystemParametersInfo(0x1042, 0, ref active, 0) && active == 0) return true; } catch { }
+    return preference;
+  }
+  internal LkSurfaceChargement(bool clair, string version, string racine, bool anglais) {
+    this.racine = racine; this.version = version; this.anglais = anglais;
+    fond = C(clair ? "#f5f7fc" : "#141723"); bord = C(clair ? "#d8deeb" : "#303851");
+    texte = C(clair ? "#171c30" : "#f2f4ff"); gris = C(clair ? "#475371" : "#aab3ca");
+    acc = C(clair ? "#493294" : "#a9e5ff"); piste = C(clair ? "#e0e4f0" : "#343c54");
+    attente = C(clair ? "#8b4b06" : "#ffd286");
+    panneauDebut = C(clair ? "#edf5ff" : "#181d36"); panneauFin = C(clair ? "#e3dbfa" : "#30254c");
+    motif = C(clair ? "#d0cdea" : "#394262");
+    barreDebut = C(clair ? "#286dc8" : "#45bdf0"); barreFin = C(clair ? "#704adc" : "#a485ff");
+    phases = anglais ? new[] { "STEP 1 OF 3 · STARTUP", "STEP 2 OF 3 · HARDWARE", "STEP 3 OF 3 · INTERFACE" }
+                     : new[] { "ÉTAPE 1 SUR 3 · DÉMARRAGE", "ÉTAPE 2 SUR 3 · MATÉRIEL", "ÉTAPE 3 SUR 3 · INTERFACE" };
+    indications = anglais ? new[] { "Loading PowerShell components.", "Reading your PC’s hardware.", "Preparing the dashboard." }
+                          : new[] { "Chargement des composants PowerShell.", "Lecture des composants de votre PC.", "Mise en place du tableau de bord." };
+    using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) {
+      Screen ecran = Screen.PrimaryScreen;
+      float dpi = Math.Max(1f, g.DpiX / 96f);
+      Rectangle bureau = ecran == null ? Rectangle.Empty : ecran.WorkingArea;
+      s = bureau.IsEmpty ? dpi : Math.Min(dpi, Math.Min(bureau.Width / (Largeur + 32f), bureau.Height / (Hauteur + 32f)));
+    }
+    FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterScreen;
+    AutoScaleMode = AutoScaleMode.None; ClientSize = new Size(S(Largeur), S(Hauteur)); BackColor = fond;
+    DoubleBuffered = true; ShowInTaskbar = true;
+    AccessibleName = anglais ? "LuKZyR startup" : "Démarrage de LuKZyR";
+    titre = Police(16, FontStyle.Bold);
+    etiquette = Police(13, FontStyle.Regular);
+    categorie = Police(11, FontStyle.Bold);
+    statut = Police(22, FontStyle.Bold);
+    try {
+      string chemin = Path.Combine(racine, "assets", "lukzyr.ico");
+      if (File.Exists(chemin)) iconeFenetre = new Icon(chemin);
+      else {
+        string lanceur = LkIdentiteAppli.Lanceur(racine);
+        if (File.Exists(lanceur)) iconeFenetre = Icon.ExtractAssociatedIcon(lanceur);
+      }
+      if (iconeFenetre != null) Icon = iconeFenetre;
+    } catch { }
+  }
+  static Color C(string h) { return ColorTranslator.FromHtml(h); }
+  int S(float n) { return (int)Math.Round(n * s); }
+  Rectangle Zone(int x, int y, int w, int h) { return Rectangle.FromLTRB(S(x), S(y), S(x + w), S(y + h)); }
+  Rectangle BarreProgression { get { return Zone(152, 179, 424, 7); } }
+  Font Police(float taille, FontStyle style) { return new Font("Segoe UI", taille * s, style, GraphicsUnit.Pixel); }
+  protected void ReprendrePosition(string position) {
+    if (string.IsNullOrEmpty(position)) return;
+    string[] parties = position.Split(new char[] { ',' });
+    int x, y;
+    if (parties.Length != 2 || !int.TryParse(parties[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out x)
+        || !int.TryParse(parties[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out y)) return;
+    Point origine = new Point(x, y);
+    Rectangle fenetre = new Rectangle(origine, Size);
+    foreach (Screen ecran in Screen.AllScreens) {
+      Rectangle zone = ecran.WorkingArea;
+      if (!zone.Contains(origine) || !zone.Contains(fenetre)) continue;
+      StartPosition = FormStartPosition.Manual;
+      Location = origine;
+      return;
+    }
+  }
+  internal static double TempsLanceur(string valeur) {
+    long debut;
+    if (!long.TryParse(valeur, NumberStyles.None, CultureInfo.InvariantCulture, out debut)) return 0;
+    double age = (Stopwatch.GetTimestamp() - (double)debut) / Stopwatch.Frequency;
+    return age >= 0 && age <= 600 ? age : 0;
+  }
+  internal static string FormaterTemps(int secondes, bool anglais) {
+    string duree = secondes < 60 ? secondes + " s" : string.Format("{0} min {1:00} s", secondes / 60, secondes % 60);
+    return (anglais ? "Elapsed · " : "Temps écoulé · ") + duree;
+  }
+  static GraphicsPath Arrondi(RectangleF r, float rayon) {
+    GraphicsPath p = new GraphicsPath();
+    float d = Math.Min(rayon * 2, Math.Min(r.Width, r.Height));
+    if (d < 1) { p.AddRectangle(r); return p; }
+    p.AddArc(r.Left, r.Top, d, d, 180, 90);
+    p.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+    p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+    p.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+    p.CloseFigure(); return p;
+  }
+  const TextFormatFlags Ligne = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
+    TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping;
+  const TextFormatFlags Texte = Ligne | TextFormatFlags.Left | TextFormatFlags.EndEllipsis;
+  Bitmap CreerDecor() {
+    Bitmap bm = new Bitmap(ClientSize.Width, ClientSize.Height);
+    using (Graphics g = Graphics.FromImage(bm)) {
+      g.Clear(fond); g.SmoothingMode = SmoothingMode.AntiAlias;
+      Rectangle panneau = Zone(0, 0, 128, Hauteur);
+      using (var b = new LinearGradientBrush(panneau, panneauDebut, panneauFin, 45f)) g.FillRectangle(b, panneau);
+      using (Pen pen = new Pen(motif)) {
+        g.DrawLine(pen, 0, S(58), S(58), 0);
+        g.DrawLine(pen, S(85), S(Hauteur), S(128), S(197));
+      }
+      using (Pen pen = new Pen(bord)) {
+        g.DrawLine(pen, S(128), 0, S(128), bm.Height - 1);
+        g.DrawRectangle(pen, 0, 0, bm.Width - 1, bm.Height - 1);
+      }
+      Rectangle signe = Zone(28, 78, 72, 72);
+      try {
+        using (Image logo = Image.FromFile(Path.Combine(racine, "assets", "logo.png"))) {
+          g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+          g.DrawImage(logo, signe);
+        }
+      } catch {
+        if (iconeFenetre != null) g.DrawIcon(iconeFenetre, signe);
+        else TextRenderer.DrawText(g, "L", titre, signe, acc, Ligne | TextFormatFlags.HorizontalCenter);
+      }
+      TextRenderer.DrawText(g, "LuKZyR Optimisation", titre, Zone(152, 21, 250, 27), texte, Texte);
+      TextRenderer.DrawText(g, version, etiquette, Zone(6, 201, 116, 22), gris,
+        Ligne | TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
+      using (GraphicsPath p = Arrondi(BarreProgression, S(4)))
+      using (var b = new SolidBrush(piste)) g.FillPath(b, p);
+    }
+    return bm;
+  }
+  protected void AfficherProgression(float valeur, string message) {
+    AfficherEtape(valeur, valeur, message);
+  }
+  protected void AfficherEtape(float affiche, float cible, string message) {
+    message = message ?? "";
+    int nouvellePhase = cible >= 70f ? 2 : cible >= 20f ? 1 : 0;
+    if (nouvellePhase != phase) {
+      phase = nouvellePhase;
+      Invalidate(Zone(152, 69, 424, 21));
+      Invalidate(Zone(152, 133, 424, 27));
+    }
+    bool nouveauTexte = message != etape;
+    if (nouveauTexte) {
+      etape = message; libelle = message.TrimEnd('.', '…');
+      AccessibleDescription = message;
+    }
+    int largeur = BarreProgression.Width;
+    if (nouveauTexte || (int)affiche != (int)pourcent) Invalidate(Zone(152, 94, 424, 34));
+    if (Math.Round(affiche * largeur / 100f) != Math.Round(pourcent * largeur / 100f)) Invalidate(BarreProgression);
+    pourcent = affiche;
+  }
+  protected void AfficherTemps(double ecoule, bool longAttente) {
+    int nouveau = Math.Max(0, (int)ecoule);
+    if (nouveau != secondes && (nouveau >= 8 || secondes >= 8)) Invalidate(Zone(398, 22, 178, 24));
+    if (longAttente != attenteLongue) Invalidate(Zone(152, 196, 424, 24));
+    secondes = nouveau; attenteLongue = longAttente;
+  }
+  protected override void OnHandleCreated(EventArgs e) {
+    base.OnHandleCreated(e);
+    LkIdentiteAppli.EnregistrerFenetre(Handle, racine);
+    try { int v = 2; DwmSetWindowAttribute(Handle, 33, ref v, 4); } catch { }
+  }
+  protected override void OnPaintBackground(PaintEventArgs e) { }
+  protected override void OnPaint(PaintEventArgs e) {
+    if (decor == null) decor = CreerDecor();
+    Graphics g = e.Graphics;
+    Rectangle clip = Rectangle.Intersect(e.ClipRectangle, ClientRectangle);
+    if (clip.IsEmpty) return;
+    g.DrawImage(decor, clip, clip, GraphicsUnit.Pixel);
+    if (clip.IntersectsWith(Zone(152, 69, 424, 21)))
+      TextRenderer.DrawText(g, phases[phase], categorie, Zone(152, 69, 424, 21), acc, Texte);
+    if (clip.IntersectsWith(Zone(152, 94, 424, 34))) {
+      TextRenderer.DrawText(g, libelle, statut, Zone(152, 94, 347, 34), texte, Texte);
+      TextRenderer.DrawText(g, (int)pourcent + " %", statut, Zone(498, 94, 78, 34), acc, Ligne | TextFormatFlags.Right);
+    }
+    if (clip.IntersectsWith(Zone(152, 133, 424, 27)))
+      TextRenderer.DrawText(g, indications[phase], etiquette, Zone(152, 133, 424, 27), gris, Texte);
+    Rectangle barre = BarreProgression;
+    float avance = barre.Width * pourcent / 100f;
+    if (avance >= 1 && clip.IntersectsWith(barre)) {
+      RectangleF partie = new RectangleF(barre.X, barre.Y, avance, barre.Height);
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      using (GraphicsPath p = Arrondi(partie, S(4)))
+      using (var b = new LinearGradientBrush(partie, barreDebut, barreFin, 0f)) g.FillPath(b, p);
+    }
+    if (secondes >= 8 && clip.IntersectsWith(Zone(398, 22, 178, 24)))
+      TextRenderer.DrawText(g, FormaterTemps(secondes, anglais), etiquette, Zone(398, 22, 178, 24), gris,
+        Ligne | TextFormatFlags.Right | TextFormatFlags.EndEllipsis);
+    if (attenteLongue && clip.IntersectsWith(Zone(152, 196, 424, 24)))
+      TextRenderer.DrawText(g, anglais ? "This step is taking longer…" : "Cette étape prend du temps…", etiquette,
+        Zone(152, 196, 424, 24), attente, Texte);
+    ImageDessinee = true;
+    base.OnPaint(e);
+  }
+  protected override void Dispose(bool disposing) {
+    if (disposing) {
+      if (decor != null) { decor.Dispose(); decor = null; }
+      if (iconeFenetre != null) iconeFenetre.Dispose();
+      titre.Dispose(); etiquette.Dispose(); categorie.Dispose(); statut.Dispose();
+    }
+    base.Dispose(disposing);
+  }
+}
+
+internal sealed class EtatChargement {
+  internal readonly float Pct;
+  internal readonly string Etape;
+  internal readonly bool Termine;
+  internal EtatChargement(float pct, string etape, bool termine) { Pct = pct; Etape = etape; Termine = termine; }
+}
 
 public static class LkChargement {
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
-  internal static volatile float Pct = 0, Max = 20;
-  internal static volatile string Etape = "";
-  internal static volatile bool Fin, Ferme, Pret;
-  internal static volatile int FinTick;
-  internal static volatile IntPtr Hwnd = IntPtr.Zero;
-  internal static bool Clair; internal static string Version = "", Racine = "", TitreFenetre = "LuKZyR Optimisation";
-  static Thread fil; static readonly object verrou = new object();
-  public static string DerniereErreur = "";
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  static readonly object verrou = new object();
+  static readonly ManualResetEventSlim lance = new ManualResetEventSlim(false);
+  static Thread fil;
+  internal static volatile EtatChargement Etat = new EtatChargement(0, "", false);
+  internal static volatile bool Ferme, Pret, Visible;
+  internal const int MessageProgression = 0x8000 + 37;
+  internal static volatile IntPtr Hwnd;
+  public static volatile string DerniereErreur = "";
 
+  // Signature conservee pour le chargement depuis les versions precedentes.
   public static bool Start(bool clair, string version, string racine, string etape, float pct, float max) {
+    return Start(clair, version, racine, etape, pct, max, false);
+  }
+  public static bool Start(bool clair, string version, string racine, string etape, float pct, float max, bool reduit) {
+    return Start(clair, version, racine, etape, pct, max, reduit, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "fr");
+  }
+  public static bool Start(bool clair, string version, string racine, string etape, float pct, float max, bool reduit, bool anglais) {
+    if (!StartAsync(clair, version, racine, etape, pct, reduit, anglais)) return false;
+    if (lance.Wait(1200) && Active) return true;
+    if (!AnnulerInitialisation() && Active) return true;
+    if (DerniereErreur.Length == 0) DerniereErreur = "La fenêtre de chargement n'a pas répondu.";
+    return false;
+  }
+  public static bool InitialisationTerminee { get { return lance.IsSet; } }
+  public static bool StartAsync(bool clair, string version, string racine, string etape, float pct, bool reduit, bool anglais) {
     lock (verrou) {
-      if (fil != null) return true;
-      Clair = clair; Version = version ?? ""; Racine = racine ?? ""; Etape = etape ?? ""; Pct = pct; Max = max;
+      if (fil != null && fil.IsAlive) return !Ferme;
+      DerniereErreur = "";
+      Etat = new EtatChargement(float.IsNaN(pct) ? 0 : Math.Max(0, Math.Min(pct, 99f)), etape ?? "", false);
+      Ferme = Pret = Visible = false;
+      lance.Reset();
       try {
-        fil = new Thread(Executer); fil.IsBackground = true; fil.Name = "LkChargement";
-        fil.SetApartmentState(ApartmentState.STA); fil.Start(); return true;
-      } catch (Exception ex) { DerniereErreur = ex.Message; return false; }
+        try { SetProcessDPIAware(); } catch { }
+        fil = new Thread(() => Executer(clair, version, racine, reduit, anglais));
+        fil.IsBackground = true; fil.Name = "LkChargement";
+        fil.SetApartmentState(ApartmentState.STA);
+        fil.Start();
+        return true;
+      } catch (Exception ex) {
+        DerniereErreur = ex.Message;
+        lance.Set();
+        return false;
+      }
     }
   }
-  static void Executer() {
-    try { Application.Run(new LkEcranChargement()); }
-    catch (Exception ex) { DerniereErreur = ex.Message; }
-    finally { Hwnd = IntPtr.Zero; }
+  static void Executer(bool clair, string version, string racine, bool reduit, bool anglais) {
+    try {
+      Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, true);
+      using (var ecran = new LkEcranChargement(clair, version, racine, LkSurfaceChargement.ReduireMouvement(reduit), anglais)) {
+        if (!Ferme && !Pret) Application.Run(ecran);
+      }
+    } catch (Exception ex) { DerniereErreur = ex.Message; }
+    finally {
+      lock (verrou) { Hwnd = IntPtr.Zero; Visible = false; lance.Set(); }
+    }
+  }
+  internal static void Affiche() {
+    lock (verrou) {
+      if (Ferme || Pret || Visible) return;
+      Visible = true;
+      lance.Set();
+      SignalerLanceur();
+    }
+  }
+  internal static string NomEvenement(bool principal, string id) {
+    return (principal ? @"Local\LuKZyR-Pret-" : @"Local\LuKZyR-Chargement-") + id;
+  }
+  public static void SignalerLanceur() { SignalerLanceur(false); }
+  static void SignalerLanceur(bool principal) {
+    Guid id;
+    if (!Guid.TryParseExact(Environment.GetEnvironmentVariable("LK_SPLASH_READY"), "N", out id)) return;
+    try {
+      using (EventWaitHandle relai = EventWaitHandle.OpenExisting(NomEvenement(principal, id.ToString("N")))) relai.Set();
+    } catch { }
   }
   public static void Step(float pct, float max, string etape) {
-    if (Fin) return;
-    if (pct > Pct) Pct = pct; Max = Math.Max(max, Pct); if (etape != null) Etape = etape;
+    if (float.IsNaN(pct) || float.IsInfinity(pct)) return;
+    lock (verrou) {
+      EtatChargement avant = Etat;
+      float nouveau = Math.Min(99f, pct);
+      string texte = etape ?? avant.Etape;
+      if (!avant.Termine && nouveau >= avant.Pct && (nouveau != avant.Pct || texte != avant.Etape)) {
+        Etat = new EtatChargement(nouveau, texte, false);
+        Poster(MessageProgression);
+      }
+    }
   }
   public static void Finish(string etape) {
-    if (etape != null) Etape = etape;
-    Pct = 100; Max = 100;
-    if (!Fin) { FinTick = Environment.TickCount; Fin = true; }
+    lock (verrou) {
+      EtatChargement avant = Etat;
+      if (!avant.Termine || etape != null) {
+        Etat = new EtatChargement(100, etape ?? avant.Etape, true);
+        Poster(MessageProgression);
+      }
+    }
   }
-  public static void Ready() { if (!Fin) Finish(null); Pret = true; }
+  public static void Ready() {
+    lock (verrou) {
+      if (Pret) return;
+      if (!Etat.Termine) Etat = new EtatChargement(100, Etat.Etape, true);
+      Pret = true;
+    }
+    Poster(MessageProgression);
+    SignalerLanceur(true);
+  }
+  // Après ce point, un rendu tardif de la DLL ne peut plus masquer le lanceur.
+  public static bool AnnulerInitialisation() {
+    lock (verrou) {
+      if (Visible || Pret || Ferme) return false;
+      Ferme = true;
+    }
+    Poster(0x0010);
+    return true;
+  }
   public static void Close() {
-    if (!Fin) Finish(null);
-    Ferme = true;
-    IntPtr h = Hwnd; if (h != IntPtr.Zero) { try { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); } catch { } }
+    lock (verrou) { Ferme = true; }
+    Poster(0x0010);
   }
-  public static bool Active { get { Thread t = fil; return t != null && t.IsAlive && Hwnd != IntPtr.Zero; } }
+  static void Poster(int message) {
+    IntPtr h = Hwnd;
+    if (h != IntPtr.Zero) { try { PostMessage(h, message, IntPtr.Zero, IntPtr.Zero); } catch { } }
+  }
+  public static bool Active { get { return Visible && !Ferme; } }
 }
 
-class LkEcranChargement : Form {
-  delegate bool EnumProc(IntPtr h, IntPtr l);
-  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
-  // InternalGetWindowText : lit le titre SANS envoyer WM_GETTEXT. GetWindowText sur une fenêtre de CE processus
-  // attend que le fil de la fenêtre (PowerShell, parfois occupé) réponde : l'écran se figeait le temps que l'appli finisse.
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int InternalGetWindowText(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
-  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
+sealed class LkEcranChargement : LkSurfaceChargement {
+  readonly Stopwatch horloge = Stopwatch.StartNew();
+  readonly System.Windows.Forms.Timer minuteur = new System.Windows.Forms.Timer();
+  readonly ProgressionChargement progression;
+  readonly bool reduit;
+  readonly double ageInitial;
+  double precedent, changement, fin = -1, fondu = -1;
+  EtatChargement dernierEtat;
 
-  readonly Color fond, bord, texte, gris, acc, piste, violet = Color.FromArgb(140, 82, 255), bleuLogo = Color.FromArgb(18, 224, 255);   // v5.6 : dégradé du nouveau logo LuKZyR (cyan -> violet)
-  readonly float s; Image logo; readonly Stopwatch sw = Stopwatch.StartNew();
-  readonly System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer();
-  float aff, ang; double der, vuFenetre = -1, derVerif = -1, debutFondu = -1; bool fondu;
-  readonly uint pid = (uint)Process.GetCurrentProcess().Id;
-  Font fT, fS, fE, fP, fV;
-
-  public LkEcranChargement() {
-    try { SetProcessDPIAware(); } catch { }
-    if (LkChargement.Clair) { fond = C("#f6f6fa"); bord = C("#dcdce8"); texte = C("#1a1a24"); gris = C("#55556e"); acc = C("#7c4dff"); piste = C("#e3e3ec"); }
-    else { fond = C("#0f0f15"); bord = C("#26263a"); texte = C("#f2f2f7"); gris = C("#8a8aa3"); acc = C("#a78bfa"); piste = C("#24242e"); }
-    using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) s = Math.Max(1f, g.DpiX / 96f);
-    Text = "LuKZyR Optimisation - chargement"; FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterScreen;
-    ClientSize = new Size((int)(440 * s), (int)(270 * s)); BackColor = fond; ShowInTaskbar = true; TopMost = false;
-    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
-    try { string ico = Path.Combine(LkChargement.Racine, @"assets\lukzyr.ico"); if (File.Exists(ico)) Icon = new Icon(ico); } catch { }
-    try { string png = Path.Combine(LkChargement.Racine, @"assets\logo.png"); if (File.Exists(png)) { using (Image im = Image.FromFile(png)) logo = new Bitmap(im); } else if (Icon != null) logo = new Icon(Icon, 64, 64).ToBitmap(); } catch { }
-    fT = new Font("Segoe UI", 24 * s, FontStyle.Bold, GraphicsUnit.Pixel); fS = new Font("Segoe UI", 12.5f * s, FontStyle.Regular, GraphicsUnit.Pixel);
-    fE = new Font("Segoe UI", 12.5f * s, FontStyle.Regular, GraphicsUnit.Pixel); fP = new Font("Segoe UI", 12.5f * s, FontStyle.Bold, GraphicsUnit.Pixel);
-    fV = new Font("Segoe UI", 10.5f * s, FontStyle.Regular, GraphicsUnit.Pixel);
-    aff = LkChargement.Pct;
-    tm.Interval = 15; tm.Tick += Tick;   // ~60 images/s
+  internal LkEcranChargement(bool clair, string version, string racine, bool reduit, bool anglais) : base(clair, version, racine, anglais) {
+    this.reduit = reduit;
+    dernierEtat = LkChargement.Etat;
+    progression = new ProgressionChargement(dernierEtat.Pct);
+    Text = "LuKZyR Optimisation - chargement";
+    ReprendrePosition(Environment.GetEnvironmentVariable("LK_SPLASH_POSITION"));
+    ageInitial = Math.Max(0, TempsLanceur(Environment.GetEnvironmentVariable("LK_SPLASH_DEBUT")) - horloge.Elapsed.TotalSeconds);
+    AfficherProgression(progression.Valeur, dernierEtat.Etape);
+    AfficherTemps(ageInitial + horloge.Elapsed.TotalSeconds, false);
+    minuteur.Interval = 60; minuteur.Tick += Tick;
   }
-  static Color C(string h) { return ColorTranslator.FromHtml(h); }
-  float S(float v) { return v * s; }
-  protected override void OnHandleCreated(EventArgs e) {
-    base.OnHandleCreated(e); LkChargement.Hwnd = Handle;
-    try { int v = 2; DwmSetWindowAttribute(Handle, 33, ref v, 4); } catch { }   // coins arrondis (Windows 11)
-  }
-  protected override void OnShown(EventArgs e) { base.OnShown(e); tm.Start(); }
-  protected override void OnFormClosed(FormClosedEventArgs e) { tm.Stop(); LkChargement.Hwnd = IntPtr.Zero; base.OnFormClosed(e); }
-
-  // Fenêtre principale de CE processus visible ?
-  bool FenetrePrincipaleVisible() {
-    bool trouve = false;
-    try {
-      EnumWindows(delegate (IntPtr h, IntPtr l) {
-        uint p; GetWindowThreadProcessId(h, out p);
-        if (p != pid || !IsWindowVisible(h)) return true;
-        StringBuilder sb = new StringBuilder(128); InternalGetWindowText(h, sb, 128);
-        if (sb.ToString() == LkChargement.TitreFenetre) { trouve = true; return false; }
-        return true;
-      }, IntPtr.Zero);
-    } catch { }
-    return trouve;
-  }
-
-  void Tick(object o, EventArgs e) {
-    try {
-      double t = sw.Elapsed.TotalSeconds; float dt = (float)Math.Min(0.1, t - der); der = t;
-      if (LkChargement.Ferme || t > 600) { Close(); return; }
-      ang = (ang + 330 * dt) % 360;
-      // chien de garde : la fenêtre de l'appli est là ?
-      if (t - derVerif > 0.2) {
-        derVerif = t;
-        if (FenetrePrincipaleVisible()) { if (vuFenetre < 0) vuFenetre = t; } else vuFenetre = -1;
-        if (vuFenetre >= 0 && t - vuFenetre > 2 && !LkChargement.Fin) LkChargement.Finish(null);
-      }
-      float p0 = LkChargement.Pct, p1 = LkChargement.Max; bool fin = LkChargement.Fin;
-      // pendant une étape, la barre avance doucement vers la fin de l'étape sans la dépasser
-      float cible = fin ? 100 : Math.Max(p0, Math.Min(p1 - 0.5f, aff + dt * 6f));
-      if (cible > aff) aff += (cible - aff) * Math.Min(1f, dt * (fin ? 14f : 8f));
-      if (fin) {
-        double depuisFin = (Environment.TickCount - LkChargement.FinTick) / 1000.0;
-        if (aff > 99.4f) aff = 100;
-        // fondu seulement quand la fenêtre de l'appli est déjà bien visible (pas de bureau entre les deux)
-        if (!fondu && aff >= 100 && (LkChargement.Pret || depuisFin > 2.5)) { fondu = true; debutFondu = t; }
-        if (depuisFin > 4) { Close(); return; }   // fermeture forcée quoi qu'il arrive
-      }
-      if (fondu) {
-        double op = 1 - (t - debutFondu) / 0.35; op = op * op * (3 - 2 * op);   // adoucissement
-        if (op <= 0.02) { Close(); return; }
-        Opacity = Math.Max(0.02, Math.Min(1, op));
-      }
-      Invalidate();
-    } catch { try { Close(); } catch { } }
-  }
-
-  static GraphicsPath Arrondi(float x, float y, float w, float h, float r) {
-    GraphicsPath p = new GraphicsPath(); float d = Math.Min(r * 2, Math.Min(w, h));
-    if (d < 1) { p.AddRectangle(new RectangleF(x, y, w, h)); return p; }
-    p.AddArc(x, y, d, d, 180, 90); p.AddArc(x + w - d, y, d, d, 270, 90); p.AddArc(x + w - d, y + h - d, d, d, 0, 90); p.AddArc(x, y + h - d, d, d, 90, 90); p.CloseFigure(); return p;
+  protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); LkChargement.Hwnd = Handle; }
+  protected override void OnShown(EventArgs e) {
+    base.OnShown(e);
+    if (LkChargement.Ferme || LkChargement.Pret) { BeginInvoke((MethodInvoker)Close); return; }
+    minuteur.Start();
+    Refresh();
   }
   protected override void OnPaint(PaintEventArgs e) {
+    base.OnPaint(e);
+    if (Visible && ImageDessinee && !LkChargement.Visible) LkChargement.Affiche();
+  }
+  protected override void WndProc(ref Message message) {
+    if (message.Msg == LkChargement.MessageProgression) {
+      if (Visible && minuteur.Enabled) Tick(this, EventArgs.Empty);
+      return;
+    }
+    base.WndProc(ref message);
+  }
+  void Tick(object o, EventArgs e) {
     try {
-      Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-      int W = ClientSize.Width, H = ClientSize.Height; double t = sw.Elapsed.TotalSeconds;
-      using (Pen p = new Pen(bord, Math.Max(1f, S(1)))) g.DrawRectangle(p, 0, 0, W - 1, H - 1);
-      float cx = W / 2f, cy = S(76), pu = (float)(0.5 + 0.5 * Math.Sin(t * 2.4));
-      for (int i = 5; i >= 0; i--) {
-        float r = S(30 + i * 7) * (1 + 0.05f * pu); int a = (int)(Math.Max(0, 26 - i * 4) * (0.55 + 0.45 * pu));
-        using (SolidBrush b = new SolidBrush(Color.FromArgb(a, violet))) g.FillEllipse(b, cx - r, cy - r, 2 * r, 2 * r);
+      double t = horloge.Elapsed.TotalSeconds;
+      if (LkChargement.Ferme || t > 600) { Close(); return; }
+      EtatChargement etat = LkChargement.Etat;
+      bool pret = LkChargement.Pret;
+      if (pret && reduit) { Close(); return; }
+      if (etat.Pct != dernierEtat.Pct || etat.Etape != dernierEtat.Etape) changement = t;
+      if (etat.Termine && fin < 0) fin = t;
+      if (pret && fondu < 0) fondu = t;
+      // L'intervalle écoulé avant un nouvel objectif appartient à l'étape précédente.
+      float cible = !reduit && !pret && etat.Pct != dernierEtat.Pct ? dernierEtat.Pct : etat.Pct;
+      progression.Avancer(cible, t - precedent, reduit || pret);
+      precedent = t; dernierEtat = etat;
+      AfficherEtape(progression.Valeur, etat.Pct, etat.Etape);
+      AfficherTemps(ageInitial + (fin < 0 ? t : fin), fin < 0 && t - changement >= 12);
+      int intervalle = ProgressionChargement.Intervalle(progression.Valeur, etat.Pct, pret);
+      if (minuteur.Interval != intervalle) minuteur.Interval = intervalle;
+      if (fondu >= 0) {
+        double opacite = ProgressionChargement.Opacite(t - fondu);
+        if (opacite <= 0.02) { Close(); return; }
+        Opacity = opacite;
       }
-      if (logo != null) g.DrawImage(logo, cx - S(28), cy - S(28), S(56), S(56));
-      TextFormatFlags fl = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
-      TextRenderer.DrawText(g, "LuKZyR", fT, new Rectangle(0, (int)S(112), W, (int)S(34)), acc, fl);
-      TextRenderer.DrawText(g, "Optimisation", fS, new Rectangle(0, (int)S(144), W, (int)S(20)), gris, fl);
-      float xb = S(64), wb = W - 2 * xb, ye = S(188);
-      using (Pen p = new Pen(Color.FromArgb(60, acc), S(2))) g.DrawEllipse(p, xb, ye, S(13), S(13));
-      using (Pen p = new Pen(acc, S(2))) { p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; g.DrawArc(p, xb, ye, S(13), S(13), ang, 100); }
-      TextRenderer.DrawText(g, LkChargement.Etape ?? "", fE, new Rectangle((int)(xb + S(22)), (int)(ye - S(4)), (int)(wb - S(70)), (int)S(22)), texte, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-      TextRenderer.DrawText(g, (int)Math.Floor(aff) + " %", fP, new Rectangle((int)(xb + wb - S(60)), (int)(ye - S(4)), (int)S(60), (int)S(22)), acc, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-      float yb = S(216), hb = S(6);
-      using (GraphicsPath p = Arrondi(xb, yb, wb, hb, hb / 2)) using (SolidBrush b = new SolidBrush(piste)) g.FillPath(b, p);
-      float wf = wb * Math.Min(100, aff) / 100;
-      if (wf >= 1) {
-        using (GraphicsPath p = Arrondi(xb, yb, Math.Max(wf, hb), hb, hb / 2)) {
-          using (LinearGradientBrush lg = new LinearGradientBrush(new PointF(xb, 0), new PointF(xb + wb, 0), bleuLogo, violet)) g.FillPath(lg, p);
-          float xr = xb + (float)((t * 0.6) % 1.4 - 0.2) * wb, wr = S(60);
-          g.SetClip(p);
-          using (LinearGradientBrush rb = new LinearGradientBrush(new PointF(xr - wr, 0), new PointF(xr + wr, 0), Color.Transparent, Color.Transparent)) {
-            ColorBlend bl = new ColorBlend(3); bl.Colors = new[] { Color.FromArgb(0, 255, 255, 255), Color.FromArgb(110, 255, 255, 255), Color.FromArgb(0, 255, 255, 255) }; bl.Positions = new[] { 0f, 0.5f, 1f };
-            rb.InterpolationColors = bl; g.FillRectangle(rb, xr - wr, yb, 2 * wr, hb);
-          }
-          g.ResetClip();
-        }
-      }
-      TextRenderer.DrawText(g, LkChargement.Version ?? "", fV, new Rectangle(0, (int)S(238), W, (int)S(20)), gris, fl);
-    } catch { }
+    } catch (Exception ex) { LkChargement.DerniereErreur = ex.Message; Close(); }
+  }
+  protected override void Dispose(bool disposing) {
+    if (disposing) minuteur.Dispose();
+    base.Dispose(disposing);
   }
 }
