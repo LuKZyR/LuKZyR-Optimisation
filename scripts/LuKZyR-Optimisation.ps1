@@ -5768,6 +5768,23 @@ if (-not $env:LK_TEST -and -not $TestAuto -and -not $VerifierInterface) {
 }
 Afficher $pageDepart
 if ($VerifierInterface) {
+  # Lit le texte effectivement enregistré par le contrôle d'édition Windows.
+  if (-not ('LkTestChamp' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class LkTestChamp {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+  static extern IntPtr SendMessageW(IntPtr handle, int message, StringBuilder buffer, IntPtr capacity);
+  public static string Indication(IntPtr handle) {
+    StringBuilder buffer = new StringBuilder(128);
+    SendMessageW(handle, 0x1502, buffer, new IntPtr(buffer.Capacity));
+    return buffer.ToString();
+  }
+}
+'@
+  }
   $script:codeVerification = 1
   $dureeVerification = [Diagnostics.Stopwatch]::new()
   $tVerification = New-Object Windows.Forms.Timer; $tVerification.Interval = 150
