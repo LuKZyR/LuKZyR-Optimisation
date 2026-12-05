@@ -47,9 +47,16 @@ jobs:
             foreach ($archive in $archives) {
               $dossier = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
               Expand-Archive -LiteralPath $archive -DestinationPath $dossier
-              $test = Join-Path $dossier 'LuKZyR-Optimisation/tests/Tester-Windows.ps1'
-              if (-not (Test-Path -LiteralPath $test)) { throw "Tests Windows absents du ZIP $archive." }
-              & $test
+              $projet = Join-Path $dossier 'LuKZyR-Optimisation'
+              if ($archive -notmatch '-build-(\d+\.\d+)\.zip$') { throw "Build absent du nom $archive." }
+              $build = $Matches[1]
+              if ([version]$build -ge [version]'6.14') {
+                python outils/distribution.py verifier $archive
+                if ($LASTEXITCODE -ne 0) { throw "Contenu du ZIP incorrect." }
+                & ./tests/Tester-Windows.ps1 -ProjectRoot $projet -BuildAttendu $build
+              } else {
+                & (Join-Path $projet 'tests/Tester-Windows.ps1')
+              }
             }
           } catch {
             $detail = "$($_.Exception.Message)`n$($_.ScriptStackTrace)".Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')

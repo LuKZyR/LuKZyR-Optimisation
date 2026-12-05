@@ -1,16 +1,20 @@
-﻿param([switch]$TestAuto, [switch]$VerifierInterface)
+﻿param([switch]$TestAuto, [switch]$VerifierInterface, [string]$DossierTests)
 if ($VerifierInterface) {
+  if (-not $DossierTests) {
+    $testsDuDepot = Join-Path (Split-Path -Parent $PSScriptRoot) 'tests'
+    if (Test-Path -LiteralPath $testsDuDepot -PathType Container) { $DossierTests = $testsDuDepot }
+  }
   $TestAuto = $false
   try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 }
 # =====================================================================
-#  LUKZYR OPTIMISATION v0.2 bêta (build 6.13) - Tableau de bord
+#  LUKZYR OPTIMISATION v0.2 bêta (build 6.14) - Tableau de bord
 #  Détecte le matériel, propose les pilotes officiels, nettoie et optimise
 #  -TestAuto : (tests uniquement) active tout et applique sans confirmation
 # =====================================================================
 $VersionApp = "0.2"          # version publique (comparée au version.json des mises à jour)
 $VersionBeta = $true
-$VersionInterne = "6.13"
+$VersionInterne = "6.14"
 # Mise à jour automatique : adresse d'un fichier version.json (voir LISEZ-MOI).
 # Vide = pas de serveur. Peut aussi être réglée dans C:\ProgramData\Lukzyr\config.json : { "urlMiseAJour": "https://..." }
 # v5.7 : le dépôt officiel (avant : adresse vide => « Aucun serveur de mise à jour configuré », rien n'était vérifié)
@@ -5775,7 +5779,9 @@ if ($VerifierInterface) {
       $tVerification.Stop()
       [LkAnim]::Reduit = $true
       if ($script:sourceUi -ne "précompilé") { throw "La DLL d’interface livrée n’a pas été chargée." }
-      & (Join-Path $racine "tests/Tester-Rendu.ps1") -Recherche $tbRech -Loupe $rIc -Fermer $bFermer -Reduire $bMini -Theme $bTheme -Indication (T "Rechercher")
+      if ($DossierTests) {
+        & (Join-Path $DossierTests "Tester-Rendu.ps1") -Recherche $tbRech -Loupe $rIc -Fermer $bFermer -Reduire $bMini -Theme $bTheme -Indication (T "Rechercher")
+      }
       Maj-TitreAccueil "Ton PC peut " "aller plus vite"
       if (-not $lEtat.Visible -or $lEtat.Text -match '\s{2,}' -or $lEtat.Text -cne $lEtat.AccessibleName -or (Largeur $lEtat.Text $lEtat.Font) -gt $lEtat.Width) { throw "Le titre de l’Accueil est mal disposé." }
       $controle04 = Creer-FenetreApercu (T "Profil") @(
@@ -5806,7 +5812,9 @@ if ($VerifierInterface) {
       if (-not $pages["bios"].Panel.Visible -or $rtb.TextLength -le 0 -or $tStats.Enabled) { throw "La première consultation du guide BIOS a échoué." }
       Afficher-Groupe "performance"
       if (-not $pages["perf"].Panel.Visible) { throw "Performance inaccessible." }
-      & (Join-Path $racine "tests/Tester-CarteMaj.ps1")
+      if ($DossierTests) {
+        & (Join-Path $DossierTests "Tester-CarteMaj.ps1")
+      }
       if ($script:lRedemarrageGPU.Text -cne (T "Redémarrage requis") -or -not $script:lRedemarrageGPU.Visible) { throw "Le statut de redémarrage GPU manque." }
       if ($swHiber.Parent.Tag.Titre -ne "Hibernation" -or -not $script:lEtatHibernation.Visible) { throw "L’état d’hibernation est absent." }
       Afficher "session"

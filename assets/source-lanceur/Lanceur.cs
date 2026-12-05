@@ -24,8 +24,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Lukzyr")]
 [assembly: AssemblyCopyright("Copyright © 2026 Lukzyr")]
 [assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.13")]
-[assembly: AssemblyInformationalVersion("0.2.0-beta+6.13")]
+[assembly: AssemblyFileVersion("0.2.0.14")]
+[assembly: AssemblyInformationalVersion("0.2.0-beta+6.14")]
 
 sealed class Chargement : LkSurfaceChargement {
   readonly Timer minuteur = new Timer();

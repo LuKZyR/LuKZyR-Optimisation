@@ -1,21 +1,21 @@
-﻿param([string]$BuildAttendu, [switch]$ScriptsSeulement)
+﻿param([string]$BuildAttendu, [switch]$ScriptsSeulement, [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot))
 
 $ErrorActionPreference = 'Stop'
-$racine = Split-Path -Parent $PSScriptRoot
+$racine = (Resolve-Path -LiteralPath $ProjectRoot).Path
 $principal = Join-Path $racine 'scripts/LuKZyR-Optimisation.ps1'
 if (-not $BuildAttendu) {
   $correspondance = Select-String -LiteralPath $principal -Pattern '^\$VersionInterne\s*=\s*"([^"]+)"' | Select-Object -First 1
   if (-not $correspondance) { throw 'Build introuvable dans le script principal.' }
   $BuildAttendu = $correspondance.Matches[0].Groups[1].Value
 }
-foreach ($repertoire in 'scripts', 'tests') {
-  foreach ($fichier in Get-ChildItem -LiteralPath (Join-Path $racine $repertoire) -Filter '*.ps1' -File) {
+foreach ($repertoire in @((Join-Path $racine 'scripts'), $PSScriptRoot)) {
+  foreach ($fichier in Get-ChildItem -LiteralPath $repertoire -Filter '*.ps1' -File) {
     $erreurs = $null
     [void][Management.Automation.Language.Parser]::ParseFile($fichier.FullName, [ref]$null, [ref]$erreurs)
     if ($erreurs) { throw ($erreurs -join "`n") }
   }
 }
-Write-Host 'PASS syntaxe des scripts et des tests du ZIP'
+Write-Host 'PASS syntaxe des scripts distribués et des tests'
 & (Join-Path $PSScriptRoot 'Tester-MisesAJour.ps1') -ProjectRoot $racine -BuildAttendu $BuildAttendu
 & (Join-Path $PSScriptRoot 'Tester-TelechargementMaj.ps1') -ProjectRoot $racine
 & (Join-Path $PSScriptRoot 'Tester-Restauration.ps1') -ProjectRoot $racine -BuildAttendu $BuildAttendu
@@ -41,7 +41,7 @@ try {
   & (Join-Path $PSScriptRoot 'Tester-Animations.ps1') -ProjectRoot $racine
   $sortie = Join-Path $dossier 'interface.txt'
   $erreur = Join-Path $dossier 'erreurs.txt'
-  $processus = Start-Process -FilePath $ps -ArgumentList "-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File `"$principal`" -VerifierInterface" -PassThru -RedirectStandardOutput $sortie -RedirectStandardError $erreur
+  $processus = Start-Process -FilePath $ps -ArgumentList "-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File `"$principal`" -VerifierInterface -DossierTests `"$PSScriptRoot`"" -PassThru -RedirectStandardOutput $sortie -RedirectStandardError $erreur
   try {
     [void]$processus.Handle
     if (-not $processus.WaitForExit(90000)) {

@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 # Reproduit les chemins non ASCII et les espaces du dossier Téléchargements.
 $copie = Join-Path $DossierTemporaire ('Copie de vérification ' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($copie)
-foreach ($nom in 'assets', 'scripts', 'guides', 'tests', 'LuKZyR Optimisation.exe') {
+foreach ($nom in 'assets', 'scripts', 'guides', 'LuKZyR Optimisation.exe') {
   Copy-Item -LiteralPath (Join-Path $ProjectRoot $nom) -Destination $copie -Recurse
 }
 $entree = Join-Path $copie 'scripts/LuKZyR-Optimisation.ps1'
