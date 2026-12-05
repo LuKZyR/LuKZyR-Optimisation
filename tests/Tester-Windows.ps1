@@ -17,6 +17,7 @@ foreach ($repertoire in 'scripts', 'tests') {
 }
 Write-Host 'PASS syntaxe des scripts et des tests du ZIP'
 & (Join-Path $PSScriptRoot 'Tester-MisesAJour.ps1') -ProjectRoot $racine -BuildAttendu $BuildAttendu
+& (Join-Path $PSScriptRoot 'Tester-TelechargementMaj.ps1') -ProjectRoot $racine
 & (Join-Path $PSScriptRoot 'Tester-Restauration.ps1') -ProjectRoot $racine -BuildAttendu $BuildAttendu
 & (Join-Path $PSScriptRoot 'Tester-ApercuReglages.ps1') -ProjectRoot $racine
 & (Join-Path $PSScriptRoot 'Tester-NettoyageTemp.ps1') -ProjectRoot $racine

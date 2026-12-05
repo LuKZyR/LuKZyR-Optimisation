@@ -43,6 +43,7 @@ function Lire-Https($url, $accept) {
 '@
   $source = $source.Substring(0, $lecture.Extent.StartOffset) + $lectureSimulee + $source.Substring($lecture.Extent.EndOffset)
   $etat = $etatMaj
+  $arguments[-1] = $bureauTest
   & ([scriptblock]::Create($source)) @arguments
 }
 function Test-Manifeste($nom, $local, $build, [bool]$beta, $manifeste, $attendu, $origine = 'version.json', $repli = $null) {
@@ -61,6 +62,7 @@ function Test-Manifeste($nom, $local, $build, [bool]$beta, $manifeste, $attendu,
   }
 }
 
+$bureauTest = Join-Path ([IO.Path]::GetTempPath()) ("lukzyr-verif-" + [guid]::NewGuid().ToString("N"))
 $zip = 'https://example.invalid/LuKZyR.zip'
 $sha = 'a' * 64
 $stable = @{ version = 'v0.2'; build = $BuildAttendu; url = $zip; sha256 = $sha }
@@ -80,3 +82,15 @@ $repli = @{ name = 'LuKZyR Optimisation v0.2 bêta'; tag_name = 'opti'; draft = 
 Test-Manifeste 'Manifeste absent, version GitHub disponible' '0.1' '5.17' $true $null 'dispo' 'releases' $repli
 if ($etatMaj.Url -ne $zip) { throw 'La version GitHub de secours ne transmet pas son ZIP.' }
 Write-Host 'PASS migration, ordre des builds, HTTPS, empreinte et repli de mise à jour'
+
+try {
+  $contenu = [IO.Directory]::CreateDirectory((Join-Path $bureauTest 'contenu'))
+  [IO.File]::WriteAllText((Join-Path $contenu.FullName 'lu.txt'),'témoin')
+  $cible = Join-Path $bureauTest 'LuKZyR.zip'
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::CreateFromDirectory($contenu.FullName,$cible)
+  $beta.sha256 = (Get-FileHash -LiteralPath $cible -Algorithm SHA256).Hash
+  Test-Manifeste 'ZIP du Bureau déjà vérifié' '0.1' '5.17' $true $beta 'telecharge'
+  if ($etatMaj.Fichier -ne $cible -or $script:requetes.Count -ne 1) { throw "La vérification initiale doit réutiliser le ZIP sans transfert." }
+  Write-Host "PASS reconnaissance du ZIP local dès la lecture du manifeste"
+} finally { if (Test-Path -LiteralPath $bureauTest) { Remove-Item -LiteralPath $bureauTest -Recurse -Force } }

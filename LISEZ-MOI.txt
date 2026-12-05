@@ -3,7 +3,7 @@
 =====================================================
 
 VERSION BÊTA
-  LuKZyR Optimisation v0.2 bêta (build 6.12). Pour signaler un problème : Journal >
+  LuKZyR Optimisation v0.2 bêta (build 6.13). Pour signaler un problème : Journal >
   « Exporter le journal », puis envoie le fichier avec une description du problème.
   Les numéros de version publics repartent de 0.1 (les anciennes « v5.x » étaient des
   versions de travail).
@@ -165,14 +165,13 @@ MISE À JOUR DE L'APPLI
   disponible », ou « Vérification impossible : <raison> » (pas d'Internet, pare-feu,
   GitHub qui limite, fichier introuvable...). Hors ligne, l'appli marche normalement.
   Si une version plus récente existe, une alerte du Tableau de bord (et un bandeau
-  dans les sections) propose de télécharger le zip sur le Bureau (le dossier
-  s'ouvre ; l'appli ne se remplace jamais toute seule).
+  dans les sections) propose de télécharger le zip sur le Bureau. « Afficher dans le dossier » sélectionne le fichier dans l’Explorateur.
 
   Fichier version.json (à la racine du dépôt, branche main) :
          {
            "version": "0.2 bêta",
-           "build": "6.12",
-           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.12.zip",
+           "build": "6.13",
+           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.13.zip",
            "notes": "Corrections et nouveautés",
            "sha256": ""
          }
@@ -240,8 +239,11 @@ CHANGER LE LOGO
        (.NET Framework 4, rien à installer). L'explorateur peut garder l'ancienne
        icône en cache quelques minutes.
 
-NOTES DE VERSION — v0.2 bêta (build 6.12)
-  - La carte de mise à jour affiche un cube blanc sur une pastille violette,
-    la version sur une ligne dédiée et un bouton Télécharger pleine largeur.
-  - La carte indique le téléchargement en cours, puis propose Ouvrir pour
-    retrouver le ZIP. Elle se masque quand aucune mise à jour n’est disponible.
+NOTES DE VERSION — v0.2 bêta (build 6.13)
+  - Un téléchargement interrompu peut être relancé depuis la carte ou l’accueil.
+  - Un ZIP déjà présent est reconnu par son empreinte SHA-256. En cas de
+    conflit, la nouvelle copie reçoit un nom numéroté.
+  - L’alerte disque et la mise à jour disposent chacune de leur emplacement sur
+    l’accueil.
+  - Les notes de version sont consultables depuis la carte. Le bouton « Afficher
+    dans le dossier » ouvre l’Explorateur à la demande.

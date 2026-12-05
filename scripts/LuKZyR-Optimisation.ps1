@@ -4,13 +4,13 @@ if ($VerifierInterface) {
   try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 }
 # =====================================================================
-#  LUKZYR OPTIMISATION v0.2 bêta (build 6.12) - Tableau de bord
+#  LUKZYR OPTIMISATION v0.2 bêta (build 6.13) - Tableau de bord
 #  Détecte le matériel, propose les pilotes officiels, nettoie et optimise
 #  -TestAuto : (tests uniquement) active tout et applique sans confirmation
 # =====================================================================
 $VersionApp = "0.2"          # version publique (comparée au version.json des mises à jour)
 $VersionBeta = $true
-$VersionInterne = "6.12"
+$VersionInterne = "6.13"
 # Mise à jour automatique : adresse d'un fichier version.json (voir LISEZ-MOI).
 # Vide = pas de serveur. Peut aussi être réglée dans C:\ProgramData\Lukzyr\config.json : { "urlMiseAJour": "https://..." }
 # v5.7 : le dépôt officiel (avant : adresse vide => « Aucun serveur de mise à jour configuré », rien n'était vérifié)
@@ -4180,7 +4180,7 @@ function Alerte-Demarrage($r) {
 }
 function Alerte-Disques($d) {
   if ($d) { $script:scoreDisques = -not @($d.Problemes).Count; try { Maj-Score } catch {} }
-  if (-not $d -or ($etatMaj.Statut -in @("dispo", "telechargement", "telecharge"))) { return }
+  if (-not $d) { return }
   if (@($d.Problemes).Count) { Regler-Alerte $alSante 0xE783 $cRouge ((T "Disque à surveiller : {0}") -f @($d.Problemes)[0]) (T "Santé") { Afficher "sante" } }
   elseif ($d.PcLibre -lt 10) { Regler-Alerte $alSante 0xE783 $cRouge ((T "{0}: presque plein ({1} % libre)") -f $d.Lettre, $d.PcLibre) (T "Santé") { Afficher "sante" } }
   elseif ($d.PcLibre -lt 20) { Regler-Alerte $alSante 0xE7BA $cOrange ((T "{0}: {1} % libre seulement") -f $d.Lettre, $d.PcLibre) (T "Santé") { Afficher "sante" } }
@@ -4195,11 +4195,6 @@ function Maj-Alertes {
   #         fenêtre moins réactive juste après l'ouverture). Ouvrir l'une de ces pages lance sa lecture tout de suite.
   if (-not $script:reparRes -or -not $script:diagRes) { $tLecturesDifferees.Stop(); $tLecturesDifferees.Start() }
   Maj-AlerteOptim
-  # 3. Mise à jour disponible, sinon santé des disques
-  if ($etatMaj.Statut -in @("dispo", "telechargement", "telecharge")) {
-    Regler-Alerte $alSante 0xE896 $cAccentClair ((T "Version {0} disponible") -f $etatMaj.Version) $(if ($etatMaj.Statut -eq "telecharge") { T "Ouvrir" } else { T "Télécharger" }) { $bBan.PerformClick() }
-    return
-  }
   En-Fond "alertes-disques" $codeDisques @{} { param($d) Alerte-Disques $d }
 }
 $tLecturesDifferees = New-Object Windows.Forms.Timer; $tLecturesDifferees.Interval = 6000
@@ -5142,12 +5137,58 @@ function Lancer-Arriere($bloc, $arguments) {
     foreach ($arg in $arguments) { [void]$psA.AddArgument($arg) }
     [void]$script:travauxMaj.Add(@{ PS = $psA; H = $psA.BeginInvoke() })
     $tMaj.Start()
-  } catch { $etatMaj.Statut = "erreur"; $etatMaj.Erreur = $_.Exception.Message }
+  } catch {
+    $etatMaj.Erreur = $_.Exception.Message
+    $etatMaj.Statut = if ($etatMaj.Statut -eq "telechargement") { "interrompu" } else { "erreur" }
+    if ($psA) { $psA.Dispose() }
+    if ($rs) { $rs.Dispose() }
+    Maj-AffichageMaj
+  }
 }
 # v5.7 : fonctions communes aux deux lectures (exécutées dans le fil d'arrière-plan)
 $codeReseauMaj = {
   # TLS 1.2 ajouté (sans retirer TLS 1.3 s'il existe) : PowerShell 5.1 propose parfois encore TLS 1.0 seul
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
+  function Chemin-ZipMaj($url, $version, $bureau) {
+    $nom = [IO.Path]::GetFileName(([uri]$url).AbsolutePath) -replace '[^\w.\-]', '_'
+    if ($nom -notmatch '\.zip$') { $nom = "LuKZyR-Optimisation-v$($version -replace '[^\w.\-]', '_').zip" }
+    Join-Path -ErrorAction Stop $bureau $nom
+  }
+  function Confirmer-ZipMaj($chemin) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    $zip = [IO.Compression.ZipFile]::OpenRead($chemin)
+    try { if (-not $zip.Entries.Count) { throw "archive ZIP vide" } } finally { $zip.Dispose() }
+  }
+  function Destination-ZipMaj($base, $sha) {
+    $dossier = [IO.Path]::GetDirectoryName($base)
+    $nom = [IO.Path]::GetFileNameWithoutExtension($base)
+    $chemin = $base
+    for ($i = 1; Test-Path -LiteralPath $chemin -ErrorAction Stop; $i++) {
+      if ($sha -and [IO.File]::Exists($chemin)) {
+        try {
+          if ((Get-FileHash -LiteralPath $chemin -Algorithm SHA256 -ErrorAction Stop).Hash -eq $sha) {
+            Confirmer-ZipMaj $chemin
+            return @{ Chemin = $chemin; Identique = $true }
+          }
+        } catch { } # Un fichier illisible reste en place.
+      }
+      $chemin = [IO.Path]::Combine($dossier, "$nom ($i).zip")
+    }
+    return @{ Chemin = $chemin; Identique = $false }
+  }
+  function Recevoir-ZipMaj($url, $tmp) {
+    $rq = [Net.HttpWebRequest]::Create($url); $rq.Timeout = 15000; $rq.ReadWriteTimeout = 30000; $rq.UserAgent = "LuKZyR-Optimisation"
+    try { $rq.Proxy = [Net.WebRequest]::GetSystemWebProxy(); $rq.Proxy.Credentials = [Net.CredentialCache]::DefaultCredentials } catch {}
+    $rp = $rq.GetResponse()
+    try {
+      if ($rp.ResponseUri.Scheme -ne "https") { throw "redirection hors https refusée" }
+      $flux = $rp.GetResponseStream()
+      try {
+        $sortie = [IO.File]::Open($tmp, [IO.FileMode]::CreateNew)
+        try { $flux.CopyTo($sortie) } finally { $sortie.Dispose() }
+      } finally { $flux.Dispose() }
+    } finally { $rp.Close() }
+  }
   function Lire-Https($url, $accept) {
     $rq = [Net.HttpWebRequest]::Create($url); $rq.Timeout = 10000; $rq.ReadWriteTimeout = 10000; $rq.AllowAutoRedirect = $true
     $rq.UserAgent = "LuKZyR-Optimisation"   # obligatoire pour l'API GitHub
@@ -5211,7 +5252,7 @@ function Verifier-MiseAJour {
   if ($etatMaj.Statut -in @("verif", "telechargement")) { return }
   $etatMaj.Statut = "verif"; $etatMaj.Erreur = ""; $etatMaj.Build = ""; $etatMaj.Source = ""; Maj-AffichageMaj
   $bloc = [scriptblock]::Create($codeReseauMaj.ToString() + "`n" + {
-    $url, $urlRel, $versionApp, $betaApp, $buildApp = $args   # (param() impossible : le bloc commence par les fonctions communes)
+    $url, $urlRel, $versionApp, $betaApp, $buildApp, $bureau = $args   # (param() impossible : le bloc commence par les fonctions communes)
     $raisons = @()
     function Verifier-Lien($l) { $ux = $null; return ([Uri]::TryCreate("$l", [UriKind]::Absolute, [ref]$ux) -and $ux.Scheme -eq "https" -and $ux.AbsolutePath -match '\.zip$') }
     # 1. version.json du dépôt
@@ -5222,7 +5263,15 @@ function Verifier-MiseAJour {
       if ($sha -and $sha -notmatch '^[0-9a-f]{64}$') { throw "empreinte sha256 illisible dans version.json" }
       $r = Comparer $v $b $versionApp $buildApp $betaApp
       if ($r -eq "illisible") { throw "numéro de version illisible dans version.json : $v" }
-      $etat.Version = $v; $etat.Build = $b; $etat.Url = $lien; $etat.Notes = "$($j.notes)"; $etat.Sha256 = $sha; $etat.Source = "version.json"; $etat.Statut = $r
+      $etat.Version = $v; $etat.Build = $b; $etat.Url = $lien; $etat.Notes = "$($j.notes)"; $etat.Sha256 = $sha; $etat.Source = "version.json"
+      if ($r -eq "dispo" -and $sha) {
+        try {
+          $base = Chemin-ZipMaj $lien $v $bureau
+          $local = Destination-ZipMaj $base $sha
+          if ($local.Identique) { $etat.Fichier = $local.Chemin; $r = "telecharge" }
+        } catch { } # Une lecture locale impossible ne masque pas l’offre distante.
+      }
+      $etat.Statut = $r
       return
     } catch { $raisons += "version.json : " + (Raison $_.Exception) }
     # 2. releases GitHub (titre ou tag « v0.1 beta », fichier .zip joint)
@@ -5243,41 +5292,65 @@ function Verifier-MiseAJour {
     }
     $etat.Statut = "erreur"; $etat.Erreur = ($raisons -join " ; ")
   }.ToString())
-  Lancer-Arriere $bloc @($u, $(if ($u -eq $UrlMiseAJourDefaut) { $UrlReleasesDefaut } else { "" }), $VersionApp, $VersionBeta, $VersionInterne)
+  Lancer-Arriere $bloc @($u, $(if ($u -eq $UrlMiseAJourDefaut) { $UrlReleasesDefaut } else { "" }), $VersionApp, $VersionBeta, $VersionInterne, [Environment]::GetFolderPath("Desktop"))
+}
+$codeTelechargementMaj = {
+  $url, $version, $bureau, $sha = $args
+  $tmp = $null
+  try {
+    $base = Chemin-ZipMaj $url $version $bureau
+    $destination = Destination-ZipMaj $base $sha
+    if (-not $destination.Identique) {
+      $tmp = [IO.Path]::Combine($bureau, ("LuKZyR-" + [guid]::NewGuid().ToString("N") + ".part"))
+      Recevoir-ZipMaj $url $tmp
+      if ($sha -and (Get-FileHash -LiteralPath $tmp -Algorithm SHA256 -ErrorAction Stop).Hash -ne $sha) { throw "empreinte SHA-256 différente : fichier supprimé" }
+      Confirmer-ZipMaj $tmp
+      while (-not $destination.Identique) {
+        try { [IO.File]::Move($tmp, $destination.Chemin); break }
+        catch [IO.IOException] {
+          if (-not (Test-Path -LiteralPath $destination.Chemin -ErrorAction Stop)) { throw }
+          $destination = Destination-ZipMaj $base $sha
+        }
+      }
+    }
+    $etat.Fichier = $destination.Chemin
+    $etat.Erreur = ""; $etat.Statut = "telecharge"
+  } catch {
+    $etat.Erreur = Raison $_.Exception; $etat.Statut = "interrompu"
+  } finally { if ($tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
 }
 function Telecharger-MiseAJour {
+  if ($etatMaj.Statut -notin @("dispo","interrompu")) { return }
+  if (-not (Url-Https $etatMaj.Url)) { return }
+  $etatMaj.Erreur = ""; $etatMaj.Statut = "telechargement"; Maj-AffichageMaj
+  $bloc = [scriptblock]::Create($codeReseauMaj.ToString() + "`n" + $codeTelechargementMaj.ToString())
+  Lancer-Arriere $bloc @($etatMaj.Url, $etatMaj.Version, [Environment]::GetFolderPath("Desktop"), $etatMaj.Sha256)
+}
+function Action-CarteMaj {
+  if ($etatMaj.Statut -ne "telecharge") { Telecharger-MiseAJour; return }
+  if (-not [IO.File]::Exists($etatMaj.Fichier)) {
+    $etatMaj.Erreur = T "Le ZIP a été déplacé ou supprimé."; $etatMaj.Statut = "interrompu"; Maj-AffichageMaj; return
+  }
+  try { Start-Process explorer.exe "/select,`"$($etatMaj.Fichier)`"" -ErrorAction Stop }
+  catch { [void](Boite ($etatMaj.Fichier + "`n" + $_.Exception.Message) "OK" "Warning") }
+}
+function Afficher-NotesMaj {
+  $texte = [string]$etatMaj.Notes
+  if ([string]::IsNullOrWhiteSpace($texte)) { return }
+  $dlg = New-Object Windows.Forms.Form
   try {
-    if (-not $etatMaj.Url -or -not (Url-Https $etatMaj.Url)) { return }
-    $bureau = [Environment]::GetFolderPath("Desktop")
-    $nomZip = [IO.Path]::GetFileName(([uri]$etatMaj.Url).AbsolutePath) -replace '[^\w\.\-]', '_'
-    if ($nomZip -notmatch '\.zip$') { $nomZip = "LuKZyR-Optimisation-v$($etatMaj.Version -replace '[^\w\.\-]', '_').zip" }
-    $etatMaj.Fichier = Join-Path $bureau $nomZip; $etatMaj.Statut = "telechargement"; Maj-AffichageMaj
-  } catch { $etatMaj.Statut = "erreur"; $etatMaj.Erreur = $_.Exception.Message; Maj-AffichageMaj; return }
-  $blocT = [scriptblock]::Create($codeReseauMaj.ToString() + "`n" + {
-    $url, $dest, $sha = $args
-    $tmp = "$dest.$([guid]::NewGuid().ToString('N')).part"
-    try {
-      $rq = [Net.HttpWebRequest]::Create($url); $rq.Timeout = 15000; $rq.ReadWriteTimeout = 30000; $rq.UserAgent = "LuKZyR-Optimisation"
-      try { $rq.Proxy = [Net.WebRequest]::GetSystemWebProxy(); $rq.Proxy.Credentials = [Net.CredentialCache]::DefaultCredentials } catch {}
-      $rp = $rq.GetResponse()
-      try {
-        if ($rp.ResponseUri.Scheme -ne "https") { throw "redirection hors https refusée" }
-        $in = $rp.GetResponseStream(); $out = [IO.File]::Create($tmp)
-        try { $in.CopyTo($out) } finally { $out.Close(); $in.Close() }
-      } finally { $rp.Close() }
-      if ($sha) {
-        $h = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLower()
-        if ($h -ne $sha) { Remove-Item -LiteralPath $tmp -Force; throw "empreinte SHA-256 différente : fichier supprimé" }
-      }
-      Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
-      $zip = [IO.Compression.ZipFile]::OpenRead($tmp)
-      try { if (-not $zip.Entries.Count) { throw "archive ZIP vide" } } finally { $zip.Dispose() }
-      # File.Move signale l'échec et préserve un fichier déjà présent sur le Bureau.
-      [IO.File]::Move($tmp, $dest)
-      $etat.Statut = "telecharge"
-    } catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; $etat.Statut = "erreur"; $etat.Erreur = "téléchargement : " + (Raison $_.Exception) }
-  }.ToString())
-  Lancer-Arriere $blocT @($etatMaj.Url, $etatMaj.Fichier, $etatMaj.Sha256)
+    $dlg.Text = (T "Notes de version") + " · " + $lVersionBan.Text; $dlg.Icon = $f.Icon
+    $dlg.StartPosition = "CenterParent"; $dlg.ClientSize = Sz 480 300; $dlg.BackColor = $cCarte
+    $dlg.MinimizeBox = $false; $dlg.MaximizeBox = $false
+    $lecture = New-Object Windows.Forms.TextBox
+    $lecture.Multiline = $true; $lecture.ReadOnly = $true; $lecture.ScrollBars = "Vertical"; $lecture.Dock = "Fill"
+    $lecture.Text = $texte -replace '\r?\n', [Environment]::NewLine
+    $lecture.BackColor = $cCarte; $lecture.ForeColor = $cBlanc; $lecture.Font = Police 14; $lecture.BorderStyle = "None"
+    $dlg.Padding = [Windows.Forms.Padding]::new((S 16)); $dlg.Controls.Add($lecture)
+    $dlg.KeyPreview = $true; $dlg.Add_KeyDown({ if ($_.KeyCode -eq "Escape") { $this.Close() } })
+    $dlg.Add_Shown({ $this.Controls[0].Select(0,0) })
+    [void]$dlg.ShowDialog($f)
+  } finally { $dlg.Dispose() }
 }
 # Carte de mise à jour dans l’en-tête des sections, au-dessus des sous-onglets.
 $banniere = New-Object LkCard
@@ -5291,7 +5364,14 @@ $lBan = Lbl $banniere "" 56 5 212 20 (Police 14 "Bold") $cBlanc $cCarte
 $lVersionBan = Lbl $banniere "" 56 25 212 17 (Police 12) $cGris $cCarte
 $bBan = Bouton $banniere "Télécharger" 12 46 256 28 -Principal
 $bBan.Fill2 = Hex "#594bce"; $bBan.Fill = Hex "#7549df"; $bBan.Radius = S 8
-$bBan.Add_Click({ if ($etatMaj.Statut -eq "telecharge") { Start-Process explorer.exe "/select,`"$($etatMaj.Fichier)`"" } elseif ($etatMaj.Statut -eq "dispo") { Telecharger-MiseAJour } })
+$bBan.Add_Click({ Action-CarteMaj })
+$lienNotes = New-Object Windows.Forms.LinkLabel
+$lienNotes.Location = Pt 56 34; $lienNotes.Size = Sz 212 17
+$lienNotes.Text = T "Voir les nouveautés"; $lienNotes.Font = Police 11; $lienNotes.BackColor = $cCarte
+$lienNotes.TabStop = $true; $lienNotes.Visible = $false
+$lienNotes.Add_LinkClicked({ Afficher-NotesMaj }); $banniere.Controls.Add($lienNotes)
+$bMajAccueil = Bouton $pAccueil "Télécharger la mise à jour" 720 0 256 26
+$bMajAccueil.Icon = "package"; $bMajAccueil.Visible = $false; $bMajAccueil.Add_Click({ Action-CarteMaj })
 $script:statutVu = ""
 # v5.7 : raisons d'échec de la mise à jour traduites morceau par morceau (elles viennent du fil d'arrière-plan)
 $fragmentsMaj = @(
@@ -5321,8 +5401,8 @@ function Maj-CarteMiseAJour($etat = $etatMaj) {
   if (-not $banniere) { return }
   $st = $etat.Statut
   # Le raccourci de l’accueil utilise aussi ce bouton, même quand la carte est masquée.
-  $offre = $st -in @("dispo", "telechargement", "telecharge")
-  $bBan.Enabled = $st -in @("dispo", "telecharge")
+  $offre = $st -in @("dispo", "telechargement", "interrompu", "telecharge")
+  $bBan.Enabled = $st -in @("dispo", "interrompu", "telecharge")
   $visible = $offre -and $script:pageActive -ne "accueil"
   $h1.Width = if ($visible) { $banniere.Left - $h1.Left - (S 14) } else { S 760 }
   $sub.Width = if ($visible) { $banniere.Left - $sub.Left - (S 14) } else { S 871 }
@@ -5332,6 +5412,7 @@ function Maj-CarteMiseAJour($etat = $etatMaj) {
       "dispo" { T "Mise à jour disponible" }
       "telechargement" { T "Téléchargement en cours" }
       "telecharge" { T "ZIP téléchargé" }
+      "interrompu" { T "Téléchargement interrompu" }
     }
     $version = ([string]$etat.Version).Trim() -replace '^v?(?=\d)', 'v'
     $version = $version -replace '\bb[eê]ta\b', (T "bêta")
@@ -5341,11 +5422,25 @@ function Maj-CarteMiseAJour($etat = $etatMaj) {
     $bBan.Text = switch ($st) {
       "dispo" { T "Télécharger" }
       "telechargement" { T "En cours…" }
-      "telecharge" { T "Ouvrir" }
+      "telecharge" { T "Afficher dans le dossier" }
+      "interrompu" { T "Réessayer" }
     }
+    $notes = -not [string]::IsNullOrWhiteSpace($etat.Notes)
+    $lBan.Top = if ($notes) { S 1 } else { S 5 }
+    $lVersionBan.Top = if ($notes) { S 19 } else { S 25 }
+    $lBan.Height = if ($notes) { S 18 } else { S 20 }
+    $lVersionBan.Height = if ($notes) { S 15 } else { S 17 }
+    $lienNotes.Visible = $notes; $lienNotes.LinkColor = $cAccentClair; $lienNotes.ActiveLinkColor = $cVif
+    $bBan.Top = if ($notes) { S 53 } else { S 46 }
+    $bBan.Height = if ($notes) { S 25 } else { S 28 }
+    $tip.SetToolTip($lBan, $(if ($st -eq "interrompu") { Trad-Raison $etat.Erreur } else { $lBan.Text }))
+    $bMajAccueil.Text = if ($st -eq "dispo") { T "Télécharger la mise à jour" } elseif ($st -eq "interrompu") { T "Réessayer le téléchargement" } else { $bBan.Text }
+    $bMajAccueil.AccessibleName = $bMajAccueil.Text
     $bBan.AccessibleName = $bBan.Text
     $bBan.AccessibleDescription = "$($lBan.Text) · $version"
   }
+  $bMajAccueil.Enabled = $bBan.Enabled
+  $bMajAccueil.Visible = $offre -and $script:pageActive -eq "accueil"
   if ($visible -and -not $banniere.Visible) { $banniere.BringToFront() }
   $banniere.Visible = $visible
 }
@@ -5358,19 +5453,19 @@ function Maj-AffichageMaj {
     "dispo" { (T "Nouvelle version disponible") + " : $($etatMaj.Version)" + $(if ($etatMaj.Build) { " (build $($etatMaj.Build))" } else { "" }) }
     "telechargement" { T "Téléchargement en cours..." }
     "telecharge" { (T "Téléchargée sur le Bureau") + " : $([IO.Path]::GetFileName($etatMaj.Fichier))" }
+    "interrompu" { (T "Téléchargement interrompu") + " · " + (Trad-Raison $etatMaj.Erreur) }
     "erreur" { (T "Vérification impossible") + " : $(Trad-Raison $etatMaj.Erreur). " + (T "L'appli marche normalement.") }
     default { "" }
   }
-  if ($txt) { $oMaj.Desc.Text = $txt; $oMaj.Desc.ForeColor = $(switch ($st) { "dispo" { $cAccentClair } "erreur" { $cOrange } "ajour" { $cVert } default { $cGris } }); $tip.SetToolTip($oMaj.Desc, $txt) }
+  if ($txt) { $oMaj.Desc.Text = $txt; $oMaj.Desc.ForeColor = $(switch ($st) { "dispo" { $cAccentClair } "erreur" { $cOrange } "interrompu" { $cOrange } "ajour" { $cVert } default { $cGris } }); $tip.SetToolTip($oMaj.Desc, $txt) }
   $bMajVerif.Enabled = ($st -notin @("verif", "telechargement"))
   # v5.7 : runspaces terminés libérés ; minuteur arrêté quand rien n'est en cours (avant : 1 tic par seconde, à vie)
   foreach ($j in @($script:travauxMaj)) { if ($j.H.IsCompleted) { try { $j.PS.Runspace.Close(); $j.PS.Dispose() } catch {}; [void]$script:travauxMaj.Remove($j) } }
   if ($st -notin @("verif", "telechargement") -and -not $script:travauxMaj.Count) { $tMaj.Stop() }
   Maj-CarteMiseAJour
   if ($st -ne $script:statutVu) {
-    $ancienStatut = $script:statutVu; $script:statutVu = $st
-    if ($st -in @("dispo", "telechargement", "telecharge") -or $ancienStatut -in @("dispo", "telechargement", "telecharge")) { try { Maj-Alertes } catch {} }
-    if ($st -eq "erreur") { Log "Mise à jour : vérification impossible ($($etatMaj.Erreur))." } elseif ($st -eq "telecharge") { Log "Mise à jour téléchargée : $($etatMaj.Fichier)"; Start-Process explorer.exe "/select,`"$($etatMaj.Fichier)`"" } elseif ($txt -and $st -ne "verif") { Log "Mise à jour : $txt" }
+    $script:statutVu = $st
+    if ($txt -and $st -ne "verif") { Log ("Mise à jour · " + $txt) }
   }
 }
 $tMaj = New-Object Windows.Forms.Timer; $tMaj.Interval = 1000; $tMaj.Add_Tick({ Maj-AffichageMaj })

@@ -16,8 +16,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("Lukzyr")]
 [assembly: AssemblyCopyright("Copyright © 2026 Lukzyr")]
 [assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.12")]
-[assembly: AssemblyInformationalVersion("0.2.0-beta+6.12")]
+[assembly: AssemblyFileVersion("0.2.0.13")]
+[assembly: AssemblyInformationalVersion("0.2.0-beta+6.13")]
 #endif
 
 internal sealed class ProgressionChargement {

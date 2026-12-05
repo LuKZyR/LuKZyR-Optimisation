@@ -16,10 +16,12 @@ sélectionnées et signale les opérations irréversibles, comme la suppression 
 
 ## Notes de version
 
-### v0.2 bêta · build 6.12
+### v0.2 bêta · build 6.13
 
-- La carte de mise à jour affiche un cube blanc sur une pastille violette, la version sur une ligne dédiée et un bouton **Télécharger** pleine largeur.
-- La carte indique le téléchargement en cours, puis propose **Ouvrir** pour retrouver le ZIP. Elle se masque quand aucune mise à jour n’est disponible.
+- Un téléchargement interrompu peut être relancé depuis la carte ou l’accueil.
+- Un ZIP déjà présent est reconnu par son empreinte SHA-256. En cas de conflit, la nouvelle copie reçoit un nom numéroté.
+- L’alerte disque et la mise à jour disposent chacune de leur emplacement sur l’accueil.
+- Les notes de version sont consultables depuis la carte. Le bouton « Afficher dans le dossier » ouvre l’Explorateur à la demande.
 
 ## Aperçu
 
@@ -100,7 +102,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.12](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.12.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.13](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.13.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.

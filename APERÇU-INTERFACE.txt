@@ -1,4 +1,4 @@
-﻿LuKZyR Optimisation v0.2 bêta · build 6.12
+﻿LuKZyR Optimisation v0.2 bêta · build 6.13
 
 Depuis l’accueil, ouvre « Voir les réglages recommandés » pour consulter un profil. « Appliquer » permet de vérifier ta propre sélection. Les trois onglets indiquent combien de réglages ont une différence confirmée, sont déjà configurés ou ont un état non vérifié. Chaque onglet filtre uniquement l’affichage.
 
