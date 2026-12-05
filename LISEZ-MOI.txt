@@ -3,7 +3,7 @@
 =====================================================
 
 VERSION BÊTA
-  LuKZyR Optimisation v0.2 bêta (build 6.13). Pour signaler un problème : Journal >
+  LuKZyR Optimisation v0.2 bêta (build 6.14). Pour signaler un problème : Journal >
   « Exporter le journal », puis envoie le fichier avec une description du problème.
   Les numéros de version publics repartent de 0.1 (les anciennes « v5.x » étaient des
   versions de travail).
@@ -22,7 +22,7 @@ DÉMARRAGE
   3. Accepte la demande administrateur.
   4. L'exe n'est pas signé numériquement : SmartScreen ou ton antivirus peuvent
      afficher un avertissement. SmartScreen : "Informations complémentaires" >
-     "Exécuter quand même". Le code source de l'exe est dans assets\source-lanceur\
+     "Exécuter quand même". Le code source de l'exe se trouve dans le dépôt GitHub, sous assets\source-lanceur\
      (il ne fait que lancer scripts\LuKZyR-Optimisation.ps1 en administrateur).
 
 L'INTERFACE (barre latérale à gauche)
@@ -170,8 +170,8 @@ MISE À JOUR DE L'APPLI
   Fichier version.json (à la racine du dépôt, branche main) :
          {
            "version": "0.2 bêta",
-           "build": "6.13",
-           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.13.zip",
+           "build": "6.14",
+           "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/main/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.14.zip",
            "notes": "Corrections et nouveautés",
            "sha256": ""
          }
@@ -225,10 +225,9 @@ CONTENU DU DOSSIER
   guides\Guide-BIOS.txt              Guide BIOS générique (secours)
   assets\lukzyr.ico                  Icône (fenêtre + exe)
   assets\logo.png                    Logo de l'en-tête
-  assets\source-lanceur\             Source du lanceur .exe + Compiler-Lanceur.bat
-                                     (+ logo original et logo détouré haute définition)
+  assets\source-lanceur\LkIdentiteAppli.cs   Identité de l’application dans Windows
 
-CHANGER LE LOGO
+CHANGER LE LOGO DEPUIS LE DÉPÔT GITHUB
   Le logo n'existe qu'à un seul endroit : le dossier assets.
     1. Remplace assets\logo.png (carré, 256 x 256 conseillé, fond transparent)
        et assets\lukzyr.ico (icône Windows : 16, 32, 48, 64, 128 et 256 px).
@@ -239,11 +238,7 @@ CHANGER LE LOGO
        (.NET Framework 4, rien à installer). L'explorateur peut garder l'ancienne
        icône en cache quelques minutes.
 
-NOTES DE VERSION — v0.2 bêta (build 6.13)
-  - Un téléchargement interrompu peut être relancé depuis la carte ou l’accueil.
-  - Un ZIP déjà présent est reconnu par son empreinte SHA-256. En cas de
-    conflit, la nouvelle copie reçoit un nom numéroté.
-  - L’alerte disque et la mise à jour disposent chacune de leur emplacement sur
-    l’accueil.
-  - Les notes de version sont consultables depuis la carte. Le bouton « Afficher
-    dans le dossier » ouvre l’Explorateur à la demande.
+NOTES DE VERSION — v0.2 bêta (build 6.14)
+  - Le ZIP portable passe de 911 à 455 ko. Il contient les 21 fichiers nécessaires au lancement, aux outils et aux modes de secours.
+  - Les tests, les outils de compilation, les images de travail du logo et le mode d’emploi détaillé sont disponibles dans le dépôt GitHub. Le guide BIOS de secours reste consultable hors ligne.
+  - Le diagnostic du champ de recherche fonctionne aussi depuis le ZIP extrait.

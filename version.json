@@ -1,7 +1,7 @@
 {
   "version": "0.2 bêta",
-  "build": "6.13",
-  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/fe7d1f17f7aff5d89ced748c27c8f04da0f41b80/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.13.zip",
-  "notes": "Téléchargement relançable, ZIP existant vérifié et conservé, alerte disque distincte sur l’accueil et accès aux notes de version.",
-  "sha256": "d6238abe927162e274c6cb8b8a2c767cc1f82cfd49297fb9d4e94ca8e8bc7bb4"
+  "build": "6.14",
+  "url": "https://raw.githubusercontent.com/LuKZyR/LuKZyR-Optimisation/26d4a899d26a856992f1c4134a1f5ae18bb03ca0/downloads/LuKZyR-Optimisation-v0.2-beta-build-6.14.zip",
+  "notes": "ZIP portable allégé de moitié. Le lanceur de secours, le mode console et le guide BIOS hors ligne restent disponibles.",
+  "sha256": "838a516da7c707de9590c3eaf278f3b719d2b319cc32929d4e796ecedd0629bd"
 }

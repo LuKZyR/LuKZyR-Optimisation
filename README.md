@@ -16,12 +16,11 @@ sélectionnées et signale les opérations irréversibles, comme la suppression 
 
 ## Notes de version
 
-### v0.2 bêta · build 6.13
+### v0.2 bêta · build 6.14
 
-- Un téléchargement interrompu peut être relancé depuis la carte ou l’accueil.
-- Un ZIP déjà présent est reconnu par son empreinte SHA-256. En cas de conflit, la nouvelle copie reçoit un nom numéroté.
-- L’alerte disque et la mise à jour disposent chacune de leur emplacement sur l’accueil.
-- Les notes de version sont consultables depuis la carte. Le bouton « Afficher dans le dossier » ouvre l’Explorateur à la demande.
+- Le ZIP portable passe de 911 à 455 ko. Il contient les 21 fichiers nécessaires au lancement, aux outils et aux modes de secours.
+- Les tests, les outils de compilation, les images de travail du logo et le mode d’emploi détaillé sont disponibles dans le dépôt GitHub. Le guide BIOS de secours reste consultable hors ligne.
+- Le diagnostic du champ de recherche fonctionne aussi depuis le ZIP extrait.
 
 ## Aperçu
 
@@ -102,7 +101,7 @@ les préférences dans `HKCU\Software\Lukzyr`.
 
 ## Installation
 
-1. Télécharge le [ZIP de la v0.2 bêta, build 6.13](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.13.zip?raw=true)
+1. Télécharge le [ZIP de la v0.2 bêta, build 6.14](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.14.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.
@@ -114,7 +113,8 @@ dépôt) et ne se met jamais à jour sans ton accord.
 
 ### Publication d’un nouveau build
 
-1. Dépose le ZIP versionné dans `downloads/`.
+1. Depuis le dépôt, indique le dossier qui contient les fichiers compilés et crée le ZIP avec Python 3.9 ou ultérieur.
+   `python outils/distribution.py creer . downloads/LuKZyR-Optimisation-v0.2-beta-build-6.14.zip`
 2. Remplace les **Notes de version** de ce README et de `LISEZ-MOI.txt` par
    celles du build publié. Mets le numéro public, le build et les changements
    dans chaque note, puis actualise le lien de la section **Installation**.
@@ -124,13 +124,14 @@ dépôt) et ne se met jamais à jour sans ton accord.
    dans `version.json`. Vérifie le téléchargement et son empreinte avant de
    publier la mise à jour.
 
-Pour tester un ZIP extrait, ouvre Windows PowerShell dans le dossier de
-l’application et lance `tests\Tester-Windows.ps1`. Dans une console ouverte
+Pour tester un ZIP extrait, ouvre Windows PowerShell dans le dépôt et lance
+`.\tests\Tester-Windows.ps1 -ProjectRoot "C:\chemin\LuKZyR-Optimisation"`
+en indiquant le dossier qui contient l’EXE extrait. Dans une console ouverte
 en administrateur, le test vérifie aussi le lanceur EXE.
 
 ### Depuis les sources
 
-Les sources du build publié sont incluses dans le ZIP de la section Installation.
+Télécharge ou clone le dépôt pour obtenir les sources et les outils de compilation. Le [mode d’emploi détaillé](LISEZ-MOI.txt) y est également disponible.
 
 Recompile le lanceur et la DLL de chargement avec le compilateur C# fourni
 avec Windows (.NET Framework 4) en exécutant cette commande.
@@ -154,7 +155,7 @@ guides\                   Guide BIOS générique
 docs\                     Captures d'écran
 downloads\                Archives ZIP versionnées
 version.json              Dernière version publiée (vérification des mises à jour)
-LISEZ-MOI.txt             Mode d'emploi détaillé (aussi fourni dans le zip)
+LISEZ-MOI.txt             Mode d'emploi détaillé
 ```
 
 ## Signaler un bug
