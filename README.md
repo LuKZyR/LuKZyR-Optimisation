@@ -1,9 +1,26 @@
-<p align="center">
-  <img src="assets/logo.png" width="112" alt="Logo LuKZyR">
-</p>
+<div align="center">
 
-<h1 align="center">LuKZyR Optimisation</h1>
-<p align="center">v0.2 bêta · Windows 10 / 11</p>
+<img src="assets/logo.png" width="104" alt="Logo LuKZyR">
+
+<img src="assets/banner.svg" width="100%" alt="LuKZyR Optimisation — Performance, maintenance et diagnostic">
+
+[![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-1688D5?style=flat-square&logo=windows&logoColor=white)](docs/telechargements.md)
+[![Version](https://img.shields.io/badge/version-0.2%20b%C3%AAta-8264E8?style=flat-square)](CHANGELOG.md)
+[![Build](https://img.shields.io/badge/build-6.14-64748B?style=flat-square)](version.json)
+[![PowerShell](https://img.shields.io/badge/PowerShell-5.1-1688D5?style=flat-square)](docs/developpement.md)
+[![Validation Windows](https://github.com/LuKZyR/LuKZyR-Optimisation/actions/workflows/validation-windows.yml/badge.svg)](https://github.com/LuKZyR/LuKZyR-Optimisation/actions/workflows/validation-windows.yml)
+
+**Un PC de jeu mieux réglé, entretenu et compris.**
+
+**[Télécharger le ZIP officiel · build 6.14](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.14.zip?raw=true)**
+
+[Installation](#installation-et-mise-à-jour) · [Archives](docs/telechargements.md) · [Fonctionnalités](#fonctionnalités) · [Discord](https://discord.gg/2RrjqvC5vv) · [LuKZyR HUB](https://github.com/LuKZyR/LuKZyR-HUB)
+
+</div>
+
+---
+
+## Présentation
 
 LuKZyR Optimisation est une petite application Windows (PowerShell 5.1 + WinForms, sans
 installation) pour régler et entretenir un PC de jeu. L’aperçu indique les actions
@@ -14,7 +31,11 @@ sélectionnées et signale les opérations irréversibles, comme la suppression 
 > Journal > « Exporter le journal », puis signale-le sur le
 > [serveur Discord](https://discord.gg/2RrjqvC5vv) avec le fichier.
 
-## Notes de version
+| Profils | Maintenance | Diagnostic |
+| :--- | :--- | :--- |
+| Gaming max, Équilibré, PC portable | Nettoyage, applications, réparation | Matériel, réseau, stockage, rapport système |
+
+## Dernière version
 
 ### v0.2 bêta · build 6.14
 
@@ -22,7 +43,7 @@ sélectionnées et signale les opérations irréversibles, comme la suppression 
 - Les tests, les outils de compilation, les images de travail du logo et le mode d’emploi détaillé sont disponibles dans le dépôt GitHub. Le guide BIOS de secours reste consultable hors ligne.
 - Le diagnostic du champ de recherche fonctionne aussi depuis le ZIP extrait.
 
-## Aperçu
+## Aperçu de l’application
 
 <p align="center">
   <img src="docs/accueil.png" width="820" alt="Tableau de bord de LuKZyR Optimisation : barre latérale, score d'optimisation, profils en 1 clic, moniteur en direct">
@@ -99,64 +120,23 @@ sélectionnées et signale les opérations irréversibles, comme la suppression 
 Les valeurs d'origine sont enregistrées dans `C:\ProgramData\Lukzyr\sauvegarde-reglages.json`,
 les préférences dans `HKCU\Software\Lukzyr`.
 
-## Installation
+## Installation et mise à jour
 
 1. Télécharge le [ZIP de la v0.2 bêta, build 6.14](downloads/LuKZyR-Optimisation-v0.2-beta-build-6.14.zip?raw=true)
    et **dézippe tout le dossier**.
 2. Double-clique sur l'exe à la racine du dossier (ou, en secours, sur le
    fichier .bat « LANCER ») et accepte la demande administrateur.
-3. L'exe n'est pas signé : SmartScreen peut afficher un avertissement
-   (« Informations complémentaires » > « Exécuter quand même »).
+3. L'exe n'est pas signé : SmartScreen peut afficher un avertissement.
+   Vérifie la provenance et l’intégrité du fichier avant de décider de l’exécuter ; ne contourne pas une alerte de sécurité sans en comprendre la cause.
+
+Pour contrôler l’intégrité du ZIP, consulte [les téléchargements et l’empreinte SHA-256](docs/telechargements.md).
 
 L'appli vérifie elle-même s'il existe une nouvelle version (fichier `version.json` de ce
 dépôt) et ne se met jamais à jour sans ton accord.
 
-### Publication d’un nouveau build
+## Développement
 
-1. Depuis le dépôt, indique le dossier qui contient les fichiers compilés et crée le ZIP avec Python 3.9 ou ultérieur.
-   `python outils/distribution.py creer . downloads/LuKZyR-Optimisation-v0.2-beta-build-6.14.zip`
-2. Remplace les **Notes de version** de ce README et de `LISEZ-MOI.txt` par
-   celles du build publié. Mets le numéro public, le build et les changements
-   dans chaque note, puis actualise le lien de la section **Installation**.
-3. Après le dépôt du ZIP, le workflow **Validation Windows** exécute
-   les tests sur Windows Server 2022 et 2025.
-4. Renseigne le build, le lien HTTPS du ZIP, le résumé et l’empreinte SHA-256
-   dans `version.json`. Vérifie le téléchargement et son empreinte avant de
-   publier la mise à jour.
-
-Pour tester un ZIP extrait, ouvre Windows PowerShell dans le dépôt et lance
-`.\tests\Tester-Windows.ps1 -ProjectRoot "C:\chemin\LuKZyR-Optimisation"`
-en indiquant le dossier qui contient l’EXE extrait. Dans une console ouverte
-en administrateur, le test vérifie aussi le lanceur EXE.
-
-### Depuis les sources
-
-Télécharge ou clone le dépôt pour obtenir les sources et les outils de compilation. Le [mode d’emploi détaillé](LISEZ-MOI.txt) y est également disponible.
-
-Recompile le lanceur et la DLL de chargement avec le compilateur C# fourni
-avec Windows (.NET Framework 4) en exécutant cette commande.
-
-```bat
-assets\source-lanceur\Compiler-Lanceur.bat
-```
-
-Il produit l'exe du lanceur à la racine et `scripts\LkChargement.dll` (écran de
-chargement). Le fichier .bat « LANCER » sait aussi lancer le script en
-administrateur avec l’écran de chargement PowerShell. Si tu modifies le
-code C# de l’interface, l’application le compile au prochain démarrage.
-
-## Structure
-
-```
-scripts\                  Interface et scripts PowerShell (Windows PowerShell 5.1)
-assets\                   Logo et icône
-assets\source-lanceur\    Source C# du lanceur et de l'écran de chargement, Compiler-Lanceur.bat, logo d'origine
-guides\                   Guide BIOS générique
-docs\                     Captures d'écran
-downloads\                Archives ZIP versionnées
-version.json              Dernière version publiée (vérification des mises à jour)
-LISEZ-MOI.txt             Mode d'emploi détaillé
-```
+Les sources, outils de compilation, tests Windows et archives restent disponibles dans le dépôt. Consulte le [guide de développement et de distribution](docs/developpement.md) et le [mode d’emploi détaillé](LISEZ-MOI.txt).
 
 ## Signaler un bug
 
@@ -167,6 +147,18 @@ Un problème ? Rejoins le **[serveur Discord de LuKZyR](https://discord.gg/2Rrjq
 - Joins le journal : Journal > « Exporter le journal ».
 - Si l'appli ne démarre pas : joins `C:\ProgramData\Lukzyr\plantage-demarrage.txt`
   (ou `erreurs-interface.txt` pour un souci d'affichage).
+
+## Documentation rapide
+
+| Ressource | Contenu |
+| :--- | :--- |
+| [Mode d’emploi complet](LISEZ-MOI.txt) | Toutes les fonctions et leurs limites |
+| [Aperçu des réglages](APERÇU-INTERFACE.txt) | Confirmation et restauration |
+| [Guide BIOS](guides/Guide-BIOS.txt) | Aide hors ligne |
+| [Archives et intégrité](docs/telechargements.md) | Versions et SHA-256 |
+| [Développement](docs/developpement.md) | Compilation, tests et publication |
+| [Historique](CHANGELOG.md) | Notes de version |
+| [Sécurité](SECURITY.md) | Signalement et précautions |
 
 ## Crédits
 

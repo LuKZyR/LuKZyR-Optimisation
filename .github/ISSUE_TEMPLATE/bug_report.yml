@@ -1,0 +1,34 @@
+name: Signaler un bug
+description: Décrire un problème reproductible dans LuKZyR Optimisation.
+title: "[Bug] "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version et build
+      placeholder: 0.2 bêta / 6.14
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Version de Windows
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Étapes de reproduction
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Résultat attendu et observé
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Journal et captures
+      description: Journal > Exporter le journal. Retire les données personnelles avant de partager.

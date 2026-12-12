@@ -1,0 +1,16 @@
+name: Proposer une amélioration
+description: Suggérer une amélioration ou une fonctionnalité.
+title: "[Idée] "
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposition
+    validations:
+      required: true
+  - type: textarea
+    id: benefit
+    attributes:
+      label: Utilité et résultat attendu
+    validations:
+      required: true
