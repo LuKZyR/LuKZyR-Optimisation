@@ -31,6 +31,22 @@ Compare le résultat à l’empreinte ci-dessus. En cas de différence, n’exé
 
 Dézippe tout le dossier avant de lancer l’EXE. Consulte les [instructions complètes](../README.md#installation-et-mise-à-jour).
 
+## Archive publiée dans GitHub Releases — build 6.14
+
+**[Télécharger le ZIP joint à la Release](https://github.com/LuKZyR/LuKZyR-Optimisation/releases/download/opti/LuKZyR-Optimisation.-.Build.6.14.zip)**
+
+Ce fichier correspond octet pour octet à l’archive 6.14 « consentement » fournie par le mainteneur. Contrôle ZIP effectué : 21 fichiers, aucune erreur CRC. Aucun test d’exécution Windows n’a été réalisé lors de ce contrôle.
+
+Taille : 456 022 octets.
+
+SHA-256 :
+
+```
+ddafed264ff2923eb10b46ec18896cce3d797e8ebd39b14025f8bba751332fce
+```
+
+Cette empreinte est distincte de celle du ZIP référencé par le manifeste de mise à jour. Le manifeste reste inchangé.
+
 ## Archives
 
 Les versions anciennes restent disponibles pour référence et diagnostic ; privilégie la build officielle actuelle.
